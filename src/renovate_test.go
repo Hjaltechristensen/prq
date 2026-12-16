@@ -1,0 +1,45 @@
+package main
+
+import "testing"
+
+const sampleDashboard = `This issue lists Renovate updates and detected dependencies.
+
+## Rate-Limited
+
+The following updates are currently rate-limited. To force their creation now, click on a checkbox below.
+
+ - [ ] <!-- unlimit-branch=renovate/vitest-5.x -->[Update dependency vitest to v5](../pull/30)
+ - [ ] <!-- unlimit-branch=renovate/major-angular -->Update angular monorepo to v22 (` + "`@angular/core`" + `)
+ - [ ] <!-- create-all-rate-limited-prs -->**Click on this checkbox to create all rate-limited PRs at once**
+
+## Pending Approval
+
+ - [x] <!-- approve-branch=renovate/already-done -->Update already done
+
+## Open
+
+ - [ ] <!-- rebase-branch=renovate/open-one -->[Update dependency foo to v1](../pull/52)
+ - [ ] <!-- rebase-all-open-prs -->**Click on this checkbox to rebase all open PRs at once**
+
+## Detected Dependencies
+
+ - [ ] <!-- manual job -->Check this box to trigger a request for Renovate to run again on this repository
+`
+
+func TestParseDashboard(t *testing.T) {
+	got := parseDashboard("repo", 9, sampleDashboard)
+	if got.IssueNo != 9 || len(got.Items) != 3 {
+		t.Fatalf("want 3 items for issue 9, got %+v", got)
+	}
+	first := got.Items[0]
+	if first.Marker != "unlimit-branch=renovate/vitest-5.x" || first.Title != "Update dependency vitest to v5" ||
+		first.PR != 30 || first.Section != "Rate-Limited" {
+		t.Errorf("unexpected first item: %+v", first)
+	}
+	if got.Items[1].PR != 0 || got.Items[1].Title == "" {
+		t.Errorf("item without PR link: %+v", got.Items[1])
+	}
+	if got.Items[2].Marker != "create-all-rate-limited-prs" {
+		t.Errorf("bulk item: %+v", got.Items[2])
+	}
+}

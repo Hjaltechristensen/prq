@@ -1,0 +1,6 @@
+# Self-contained Go toolchain and its caches (machine specific, ~450 MB)
+/toolchain/
+/home/
+
+# Built binary
+/prtui
