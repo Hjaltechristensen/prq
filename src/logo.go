@@ -19,8 +19,9 @@ var glyphs = map[rune][5]string{
 
 func lerpColor(from, to string, t float64) lipgloss.Color {
 	var r1, g1, b1, r2, g2, b2 int
-	fmt.Sscanf(from, "#%02x%02x%02x", &r1, &g1, &b1)
-	fmt.Sscanf(to, "#%02x%02x%02x", &r2, &g2, &b2)
+	// the colours are constants from theme.go; a malformed one just renders as black
+	_, _ = fmt.Sscanf(from, "#%02x%02x%02x", &r1, &g1, &b1)
+	_, _ = fmt.Sscanf(to, "#%02x%02x%02x", &r2, &g2, &b2)
 	mix := func(a, b int) int { return a + int(float64(b-a)*t) }
 	return lipgloss.Color(fmt.Sprintf("#%02X%02X%02X", mix(r1, r2), mix(g1, g2), mix(b1, b2)))
 }

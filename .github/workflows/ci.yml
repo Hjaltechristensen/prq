@@ -1,0 +1,61 @@
+name: ci
+
+# Runs on every push to main and every pull request. The release workflow also runs it, so a release
+# can only be built from code that passes all of these checks.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      # Actions are pinned to full commit hashes so a moved tag cannot change what runs here.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: src/go.mod
+          cache-dependency-path: src/go.sum
+
+      - name: Dependencies are unmodified
+        working-directory: src
+        run: go mod verify
+
+      - name: go vet
+        working-directory: src
+        run: go vet ./...
+
+      - name: Tests (with race detector)
+        working-directory: src
+        run: go test -race ./...
+
+      # Tool versions are pinned; Dependabot/Renovate-style bumps are done by hand in this file.
+      - name: staticcheck (bugs and suspicious code)
+        working-directory: src
+        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+
+      - name: govulncheck (known vulnerabilities in Go and dependencies)
+        working-directory: src
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+      - name: gosec (common security mistakes)
+        working-directory: src
+        run: go run github.com/securego/gosec/v2/cmd/gosec@v2.30.0 ./...
+
+  scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: shellcheck install.sh
+        run: shellcheck install.sh

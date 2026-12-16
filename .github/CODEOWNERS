@@ -1,0 +1,8 @@
+# Every change needs the owner's review once "Require review from Code Owners" is switched on.
+* @Hjaltechristensen
+
+# The files that decide what users download and run get listed explicitly on purpose.
+/install.sh        @Hjaltechristensen
+/install.ps1       @Hjaltechristensen
+/.github/          @Hjaltechristensen
+/src/update.go     @Hjaltechristensen

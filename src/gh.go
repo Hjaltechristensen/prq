@@ -67,6 +67,8 @@ func gh(args ...string) (string, error) { return ghIn("", args...) }
 
 // ghIn runs gh with the given text on stdin.
 func ghIn(stdin string, args ...string) (string, error) {
+	// #nosec G204 -- the program is always "gh"; no shell is involved, so arguments (org and repo
+	// names, PR numbers) are passed as plain values and cannot be interpreted as commands.
 	cmd := exec.Command("gh", args...)
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
@@ -98,17 +100,6 @@ func fetchOrgs() ([]string, error) {
 		return nil, err
 	}
 	return strings.Fields(out), nil
-}
-
-func defaultOrg() (string, error) {
-	orgs, err := fetchOrgs()
-	if err != nil {
-		return "", err
-	}
-	if len(orgs) == 0 {
-		return "", errors.New("you are not a member of any org; pass the org as an argument")
-	}
-	return orgs[0], nil
 }
 
 // stats is the org-wide overview on the start page.

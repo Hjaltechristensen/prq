@@ -10,10 +10,14 @@ set -eu
 REPO="Hjaltechristensen/prq"
 DIR="${PRQ_INSTALL_DIR:-$HOME/.local/bin}"
 
+exe=prq
 case "$(uname -s)" in
-  Linux)  os=linux ;;
+  Linux)  os=linux ;;   # also WSL
   Darwin) os=darwin ;;
-  *) echo "Unsupported system: $(uname -s). On Windows use install.ps1." >&2; exit 1 ;;
+  MINGW*|MSYS*|CYGWIN*)  # Git Bash on Windows
+    os=windows; exe=prq.exe
+    DIR="${PRQ_INSTALL_DIR:-$HOME/bin}" ;; # Git Bash puts ~/bin on the PATH when it exists
+  *) echo "Unsupported system: $(uname -s)." >&2; exit 1 ;;
 esac
 case "$(uname -m)" in
   x86_64|amd64)  arch=amd64 ;;
@@ -48,9 +52,14 @@ fi
 mkdir "$tmp/unpacked"
 tar -xzf "$tmp/$name" -C "$tmp/unpacked"
 mkdir -p "$DIR"
-install -m 755 "$tmp/unpacked/prq" "$DIR/prq"
+if [ "$os" = windows ] && [ -e "$DIR/$exe" ]; then
+  # a running prq.exe cannot be overwritten, but it can be renamed out of the way
+  mv -f "$DIR/$exe" "$DIR/$exe.old"
+fi
+install -m 755 "$tmp/unpacked/$exe" "$DIR/$exe"
+rm -f "$DIR/$exe.old" 2>/dev/null || true
 
-echo "Installed: $("$DIR/prq" --version) -> $DIR/prq"
+echo "Installed: $("$DIR/$exe" --version) -> $DIR/$exe"
 case ":$PATH:" in
   *":$DIR:"*) ;;
   *) echo "Note: $DIR is not on your PATH. Add this to your shell profile:  export PATH=\"$DIR:\$PATH\"" ;;

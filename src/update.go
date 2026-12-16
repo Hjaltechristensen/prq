@@ -97,21 +97,21 @@ func selfUpdate(tag string) error {
 	}
 	if runtime.GOOS == "windows" { // a running .exe cannot be overwritten, but it can be renamed
 		old := exe + ".old"
-		os.Remove(old)
+		_ = os.Remove(old) // leftover from an earlier update; fine if it is not there
 		if err := os.Rename(exe, old); err != nil {
-			os.Remove(newExe)
+			_ = os.Remove(newExe)
 			return err
 		}
 	}
 	if err := os.Rename(newExe, exe); err != nil {
-		os.Remove(newExe)
+		_ = os.Remove(newExe)
 		return fmt.Errorf("%w (is %s writable? otherwise re-run the install script)", err, filepath.Dir(exe))
 	}
 	return nil
 }
 
 func verifyChecksum(file, sums, name string) error {
-	data, err := os.ReadFile(sums)
+	data, err := os.ReadFile(sums) // #nosec G304 -- path inside our own temp directory
 	if err != nil {
 		return err
 	}
@@ -125,7 +125,7 @@ func verifyChecksum(file, sums, name string) error {
 	if want == "" {
 		return fmt.Errorf("no checksum for %s in checksums.txt", name)
 	}
-	fh, err := os.Open(file)
+	fh, err := os.Open(file) // #nosec G304 -- path inside our own temp directory
 	if err != nil {
 		return err
 	}
@@ -162,7 +162,7 @@ func extractBinary(archive, bin, dest string) error {
 			}
 		}
 	} else {
-		fh, err := os.Open(archive)
+		fh, err := os.Open(archive) // #nosec G304 -- path inside our own temp directory
 		if err != nil {
 			return err
 		}
@@ -189,13 +189,14 @@ func extractBinary(archive, bin, dest string) error {
 	if src == nil {
 		return fmt.Errorf("%s not found in the archive", bin)
 	}
+	// #nosec G302,G304 -- the new program must be executable (0755); dest is next to our own executable.
 	out, err := os.OpenFile(dest, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
 	if err != nil {
 		return err
 	}
 	if _, err := io.Copy(out, io.LimitReader(src, 200<<20)); err != nil { // a Go binary is ~10 MB
-		out.Close()
-		os.Remove(dest)
+		_ = out.Close()
+		_ = os.Remove(dest)
 		return err
 	}
 	return out.Close()

@@ -17,6 +17,9 @@ file with everything built in, so no Go and no other dependencies are needed.
 
     irm https://raw.githubusercontent.com/Hjaltechristensen/prq/main/install.ps1 | iex
 
+**WSL and Git Bash on Windows:** use the same `curl … | sh` line as for Linux. WSL installs the Linux
+version, Git Bash installs `prq.exe` into `~/bin`.
+
 Then run `prq`. Prefer to read a script before running it? Download `install.sh` / `install.ps1`
 from this repository, read it, and run it yourself. You can also download a file by hand from the
 [latest release](../../releases/latest) (`prq_<os>_<arch>`, with `checksums.txt` to verify it).
@@ -24,16 +27,22 @@ from this repository, read it, and run it yourself. You can also download a file
 ### Updating
 
 When a new version is out, prq tells you with a message and a badge in the bottom bar; press **U**
-to update. `prq update` does the same from the command line, and running the install script again
-works too. Set `PRQ_NO_UPDATE_CHECK=1` to switch the check off.
+to update. It checks when it starts and then once an hour. `prq update` does the same from the command
+line, and running the install script again works too. Set `PRQ_NO_UPDATE_CHECK=1` to switch the check
+off. The running version is always shown in the bottom bar, and `prq --version` prints it.
 
 ### Privacy and safety
 
-- prq never reads or stores your GitHub token. It only runs `gh`, which owns the login.
-- Downloads (installers and self-update) are checked against the release's `checksums.txt`.
+See [SECURITY.md](SECURITY.md) for the details, including how to verify a download.
+
+- prq never reads or stores your GitHub token. It only runs `gh`, which owns the login, and it can
+  never do more than your own `gh` login is allowed to do.
+- Downloads (installers and self-update) are checked against the release's `checksums.txt`, and the
+  files carry signed build provenance: `gh attestation verify <file> -R Hjaltechristensen/prq`.
 - Text written by other people (PR titles, descriptions, check names) is stripped of terminal
   control codes before it is shown.
 - Every change (queue, approve, ready, re-run, Renovate, update) asks for confirmation first.
+  `PRQ_READONLY=1 prq` switches all changes off, for browsing only.
 
 ## Build from source
 

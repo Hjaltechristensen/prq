@@ -187,7 +187,14 @@ const (
 // pages reachable with Tab / Shift+Tab, in order.
 var pages = []screen{screenStart, screenRepos, screenPRs, screenRenovate, screenQueue}
 
-const refreshEvery = 30 * time.Second
+const (
+	refreshEvery     = 30 * time.Second
+	updateCheckEvery = time.Hour
+)
+
+// readOnly (PRQ_READONLY=1) turns off every action that changes something on GitHub: queue, approve,
+// ready, re-run and Renovate. Browsing, filtering and self-update still work.
+var readOnly = os.Getenv("PRQ_READONLY") != ""
 
 var sortNames = []string{"updated", "number", "author", "oldest"}
 
@@ -197,6 +204,8 @@ type action struct {
 	lines []string
 	run   func() tea.Cmd
 	back  screen // page to return to when cancelled (and to reload after the result)
+
+	mutates bool // changes something on GitHub; refused in read-only mode
 }
 
 type model struct {
@@ -283,6 +292,7 @@ type (
 	toastClearMsg  struct{ id int }
 	flashClearMsg  struct{}
 	refreshTickMsg struct{}
+	updateTickMsg  struct{}
 )
 
 func newModel(org string) model {
@@ -291,6 +301,10 @@ func newModel(org string) model {
 	sp.Style = lipgloss.NewStyle().Foreground(colPink)
 	return model{org: org, orgArg: org, spin: sp, loading: "Checking login…",
 		prSel: map[string]bool{}, detail: map[string]*prDetail{}}
+}
+
+func tickUpdateCheck() tea.Cmd {
+	return tea.Tick(updateCheckEvery, func(time.Time) tea.Msg { return updateTickMsg{} })
 }
 
 func tickRefresh() tea.Cmd {
@@ -365,6 +379,7 @@ func checkAuth() tea.Cmd {
 
 // runGh hands the terminal over to an interactive gh command (login/logout).
 func runGh(args ...string) tea.Cmd {
+	// #nosec G204 -- fixed program "gh"; the callers pass constant arguments ("auth login/logout").
 	return tea.ExecProcess(exec.Command("gh", args...), func(error) tea.Msg { return authDoneMsg{} })
 }
 
@@ -407,7 +422,7 @@ func doAll(targets []PR, fn func(PR) (string, error)) tea.Cmd {
 }
 
 func (m model) Init() tea.Cmd {
-	return tea.Batch(m.spin.Tick, checkAuth(), tickRefresh())
+	return tea.Batch(m.spin.Tick, checkAuth(), tickRefresh(), tickUpdateCheck())
 }
 
 // listHeight is the space left for list rows: tabs (3) + context line (1) + status bar (1).
@@ -771,6 +786,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.update = msg.tag
 		cmd := m.setToast("Update available: " + msg.tag + " – press U")
 		return m, cmd
+
+	case updateTickMsg: // keeps long-running sessions informed too
+		if m.loggedIn && m.update == "" {
+			return m, tea.Batch(tickUpdateCheck(), checkUpdate())
+		}
+		return m, tickUpdateCheck()
 
 	case updateDoneMsg:
 		m.loading = ""
@@ -1162,6 +1183,10 @@ func (m model) onFilterKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 // prAction prepares a change for the selected PRs (or the one under the cursor) and asks to confirm.
 func (m model) prAction(kind string) (tea.Model, tea.Cmd) {
+	if readOnly {
+		cmd := m.setToast("Read-only mode (PRQ_READONLY) – nothing was changed")
+		return m, cmd
+	}
 	var targets []PR
 	for _, p := range m.targetPRs() {
 		switch {
@@ -1184,7 +1209,7 @@ func (m model) prAction(kind string) (tea.Model, tea.Cmd) {
 	}
 	org, method := m.org, methods[m.method]
 	n := len(targets)
-	a := action{back: screenPRs}
+	a := action{back: screenPRs, mutates: true}
 	switch kind {
 	case "queue":
 		a.title = fmt.Sprintf("Add %d PR(s) to the queue (%s)?", n, method)
@@ -1249,6 +1274,10 @@ func (m model) onRenovateKey(key string) (tea.Model, tea.Cmd) {
 	case "q":
 		return m, tea.Quit
 	case "enter":
+		if readOnly {
+			cmd := m.setToast("Read-only mode (PRQ_READONLY) – nothing was changed")
+			return m, cmd
+		}
 		var items []rvItem
 		for i, r := range l.rows {
 			if r.rv != nil && l.sel[i] {
@@ -1265,7 +1294,7 @@ func (m model) onRenovateKey(key string) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 		org := m.org
-		a := action{back: screenRenovate, run: func() tea.Cmd {
+		a := action{back: screenRenovate, mutates: true, run: func() tea.Cmd {
 			return func() tea.Msg { return resultsMsg{triggerRenovate(org, items)} }
 		}}
 		a.title = fmt.Sprintf("Tick %d Renovate box(es) so the PRs get created?", len(items))
@@ -1299,6 +1328,10 @@ func (m model) onConfirmKey(key string) (tea.Model, tea.Cmd) {
 }
 
 func (m model) confirm() (tea.Model, tea.Cmd) {
+	if readOnly && m.act.mutates { // second line of defence; the actions are already refused earlier
+		m.screen = m.act.back
+		return m, nil
+	}
 	m.loading = "Working…"
 	return m, m.act.run()
 }
@@ -1493,6 +1526,9 @@ func (m model) statusBar(label, text string) string {
 	}
 	if m.update != "" {
 		right = statusKey.Render("↑ "+m.update+" · U") + right
+	}
+	if readOnly {
+		right = statusMethod.Render("READ-ONLY") + right
 	}
 	right += statusText.Render("prq " + version) // always visible, on every page
 	textW := max(0, m.width-lipgloss.Width(key)-lipgloss.Width(right))

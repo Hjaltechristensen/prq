@@ -1,0 +1,12 @@
+# Keeps libraries and the pinned GitHub Actions up to date; each bump arrives as a pull request
+# that has to pass CI and be reviewed before it can be merged.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /src
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
