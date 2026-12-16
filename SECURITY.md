@@ -13,7 +13,9 @@ repository (private vulnerability reporting). You will get an answer as soon as 
 - prq has **no credentials of its own**. It runs the GitHub CLI (`gh`) and acts as whoever is logged
   in there, with exactly the permissions that person has. It can never do more than you could do in
   the browser, and it never reads or stores your token.
-- Every change asks for confirmation, defaulting to *No*. `PRQ_READONLY=1` switches all changes off.
+- Every change asks for confirmation, defaulting to *No*. `prq --readonly` (or `PRQ_READONLY=1`)
+  switches all changes off.
+- `prq uninstall` removes only prq's own file, and refuses to remove anything not named `prq`.
 - It makes no network connections itself; everything goes through `gh`.
 - Text written by other people (PR titles, descriptions, check names) has terminal control codes
   stripped before it is shown.

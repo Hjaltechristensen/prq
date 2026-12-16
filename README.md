@@ -42,7 +42,14 @@ See [SECURITY.md](SECURITY.md) for the details, including how to verify a downlo
 - Text written by other people (PR titles, descriptions, check names) is stripped of terminal
   control codes before it is shown.
 - Every change (queue, approve, ready, re-run, Renovate, update) asks for confirmation first.
-  `PRQ_READONLY=1 prq` switches all changes off, for browsing only.
+  `prq --readonly` (or the environment variable `PRQ_READONLY=1`) switches all changes off, for
+  browsing only; the bottom bar then shows READ-ONLY.
+
+## Uninstall
+
+Run `prq uninstall` (add `--yes` to skip the question), or choose **Uninstall prq** on the start page.
+It removes only prq's own program file (on Windows also its entry in your PATH) and nothing else: not
+`gh`, not your GitHub login. prq keeps no settings or data, so there is nothing more to clean up.
 
 ## Build from source
 
@@ -76,8 +83,7 @@ Every change (queue, approve, ready, re-run, Renovate) asks for confirmation fir
     home/        Go caches for that toolchain (not in git)
     prq          the built binary (not in git)
 
-## Uninstall
+## Removing a source checkout
 
-Installed with the script: delete `~/.local/bin/prq` (Windows: `%LOCALAPPDATA%\Programs\prq`).
-Built in a self-contained checkout (the Raspberry Pi setup): nothing is installed outside that
-directory, so removing the directory removes everything.
+Built in a self-contained checkout (the Raspberry Pi setup): `prq uninstall` removes the built
+program, and nothing is installed outside that directory, so deleting the directory removes everything.
