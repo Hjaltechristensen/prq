@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds ./prtui from ./src.
+# Builds ./prq from ./src.
 # Uses the self-contained toolchain in ./toolchain if it exists (the Raspberry Pi setup),
 # otherwise the `go` found on PATH (any other machine).
 set -euo pipefail
@@ -11,5 +11,5 @@ elif ! command -v go >/dev/null; then
   exit 1
 fi
 cd "$ROOT/src"
-go build -o "$ROOT/prtui" .
-echo "Built $ROOT/prtui"
+go build -o "$ROOT/prq" .
+echo "Built $ROOT/prq"

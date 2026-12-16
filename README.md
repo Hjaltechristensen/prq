@@ -1,11 +1,44 @@
-# prtui (Go + Bubble Tea)
+# prq (Go + Bubble Tea)
 
 A terminal UI for working through pull requests across the repos of a GitHub org: queue them for
 merge, approve, re-run failed checks, and make Renovate create the PRs it is holding back.
 Requires [`gh`](https://cli.github.com/) (you can log in from inside the program).
 
-    ./build.sh          # build ./prtui
-    ./prtui [org]       # run (org defaults to your first org; switch on the start page)
+## Install
+
+You only need the [GitHub CLI](https://cli.github.com/) (`gh auth login`). The program is a single
+file with everything built in, so no Go and no other dependencies are needed.
+
+**Linux and macOS** (finds your system itself, checks the checksum, installs to `~/.local/bin`):
+
+    curl -fsSL https://raw.githubusercontent.com/Hjaltechristensen/prq/main/install.sh | sh
+
+**Windows** (PowerShell):
+
+    irm https://raw.githubusercontent.com/Hjaltechristensen/prq/main/install.ps1 | iex
+
+Then run `prq`. Prefer to read a script before running it? Download `install.sh` / `install.ps1`
+from this repository, read it, and run it yourself. You can also download a file by hand from the
+[latest release](../../releases/latest) (`prq_<os>_<arch>`, with `checksums.txt` to verify it).
+
+### Updating
+
+When a new version is out, prq tells you with a message and a badge in the bottom bar; press **U**
+to update. `prq update` does the same from the command line, and running the install script again
+works too. Set `PRQ_NO_UPDATE_CHECK=1` to switch the check off.
+
+### Privacy and safety
+
+- prq never reads or stores your GitHub token. It only runs `gh`, which owns the login.
+- Downloads (installers and self-update) are checked against the release's `checksums.txt`.
+- Text written by other people (PR titles, descriptions, check names) is stripped of terminal
+  control codes before it is shown.
+- Every change (queue, approve, ready, re-run, Renovate, update) asks for confirmation first.
+
+## Build from source
+
+    ./build.sh          # build ./prq
+    ./prq [org]         # run (org defaults to your first org; switch on the start page)
 
 On a machine without the bundled toolchain, `build.sh` uses the `go` on your PATH. Any Go 1.21+ works:
 `go.mod` asks for Go 1.27.5, which Go downloads automatically on the first build (together with the
@@ -32,10 +65,10 @@ Every change (queue, approve, ready, re-run, Renovate) asks for confirmation fir
     env.sh       points Go at toolchain/ and home/ (only used when toolchain/ exists)
     toolchain/   optional self-contained Go toolchain (not in git)
     home/        Go caches for that toolchain (not in git)
-    prtui        the built binary (not in git)
+    prq          the built binary (not in git)
 
-## Uninstall (Pi setup)
+## Uninstall
 
-Nothing is installed outside this directory:
-
-    rm -rf ~/prtui-go
+Installed with the script: delete `~/.local/bin/prq` (Windows: `%LOCALAPPDATA%\Programs\prq`).
+Built in a self-contained checkout (the Raspberry Pi setup): nothing is installed outside that
+directory, so removing the directory removes everything.

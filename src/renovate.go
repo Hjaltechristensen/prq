@@ -82,6 +82,7 @@ func parseDashboard(repo string, issueNo int, body string) rvRepo {
 		} else {
 			it.Title = strings.TrimSpace(strings.ReplaceAll(rest, "**", ""))
 		}
+		it.Title, it.Section = cleanLine(it.Title), cleanLine(it.Section)
 		res.Items = append(res.Items, it)
 	}
 	return res

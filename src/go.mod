@@ -1,4 +1,4 @@
-module prtui
+module prq
 
 go 1.27.5
 

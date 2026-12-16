@@ -211,6 +211,7 @@ type model struct {
 	toast         string
 	toastID       int
 	help          bool
+	update        string // newer release tag, if one exists
 	spin          spinner.Model
 
 	loggedIn bool
@@ -272,6 +273,11 @@ type (
 		key string
 		d   prDetail
 	}
+	updateMsg     struct{ tag string } // a newer release exists
+	updateDoneMsg struct {
+		tag string
+		err error
+	}
 	resultsMsg     struct{ lines []string }
 	toastMsg       struct{ text string }
 	toastClearMsg  struct{ id int }
@@ -289,6 +295,24 @@ func newModel(org string) model {
 
 func tickRefresh() tea.Cmd {
 	return tea.Tick(refreshEvery, func(time.Time) tea.Msg { return refreshTickMsg{} })
+}
+
+// checkUpdate looks for a newer release in the background. Failures (offline, no access) are silent,
+// and development builds and PRQ_NO_UPDATE_CHECK=1 skip it.
+func checkUpdate() tea.Cmd {
+	if version == "dev" || os.Getenv("PRQ_NO_UPDATE_CHECK") != "" {
+		return nil
+	}
+	return func() tea.Msg {
+		if tag, err := latestVersion(); err == nil && isNewer(tag, version) {
+			return updateMsg{tag}
+		}
+		return nil
+	}
+}
+
+func runUpdate(tag string) tea.Cmd {
+	return func() tea.Msg { return updateDoneMsg{tag, selfUpdate(tag)} }
 }
 
 func loadStats(org string) tea.Cmd {
@@ -741,7 +765,23 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.loading = "Fetching repositories…"
-		return m, loadRepos(m.org)
+		return m, tea.Batch(loadRepos(m.org), checkUpdate())
+
+	case updateMsg:
+		m.update = msg.tag
+		cmd := m.setToast("Update available: " + msg.tag + " – press U")
+		return m, cmd
+
+	case updateDoneMsg:
+		m.loading = ""
+		m.screen = m.act.back
+		if msg.err != nil {
+			m.err = "Update failed: " + msg.err.Error()
+			return m, nil
+		}
+		m.update = ""
+		cmd := m.setToast("✓ Updated to " + msg.tag + " – restart prq to use it")
+		return m, cmd
 
 	case authDoneMsg:
 		m.loading = "Checking login…"
@@ -897,6 +937,24 @@ func (m model) onKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch key {
 	case "?":
 		m.help = true
+		return m, nil
+	case "U":
+		if m.update == "" {
+			cmd := m.setToast("You are on the latest version (" + version + ")")
+			return m, cmd
+		}
+		tag := m.update
+		if m.screen == screenConfirm || m.screen == screenResults { // keep the pending action's page
+			return m, nil
+		}
+		m.act = action{
+			title: "Update prq to " + tag + "?",
+			lines: []string{"You have " + version, "Takes effect the next time you start prq"},
+			run:   func() tea.Cmd { return runUpdate(tag) },
+			back:  m.screen,
+		}
+		m.confirmYes = false
+		m.screen = screenConfirm
 		return m, nil
 	case "T": // next colour theme
 		applyTheme((themeIdx + 1) % len(themes))
@@ -1433,6 +1491,9 @@ func (m model) statusBar(label, text string) string {
 	if m.org != "" {
 		right = statusOrg.Render(m.org) + right
 	}
+	if m.update != "" {
+		right = statusKey.Render("↑ "+m.update+" · U") + right
+	}
 	textW := max(0, m.width-lipgloss.Width(key)-lipgloss.Width(right))
 	return key + statusText.Width(textW).Render(trunc(text, textW-2)) + right
 }
@@ -1578,6 +1639,7 @@ func (m model) helpView(h int) string {
 		{"o / y", "open in browser · copy URL"},
 		{"u", "reload (Renovate page)"},
 		{"T", "next colour theme"},
+		{"U", "update prq when a new version is out"},
 		{"q", "quit"},
 	}
 	var lines []string
@@ -1721,9 +1783,36 @@ func (m model) View() string {
 	return lipgloss.JoinVertical(lipgloss.Left, m.tabs(), ctx, body, m.statusBar(label, hint))
 }
 
+// version is set at release time with -ldflags "-X main.version=v1.2.3".
+var version = "dev"
+
 func main() {
 	org := ""
 	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "-v", "--version", "version":
+			fmt.Println("prq", version)
+			return
+		case "-h", "--help", "help":
+			fmt.Println("usage: prq [org]\n       prq update\n\nQueue PRs, approve, and trigger Renovate across a GitHub org. Needs the gh CLI.\nPress ? inside the program for all keys.")
+			return
+		case "update":
+			tag, err := latestVersion()
+			switch {
+			case err != nil:
+				fmt.Fprintln(os.Stderr, "error:", err)
+				os.Exit(1)
+			case !isNewer(tag, version):
+				fmt.Println("prq", version, "is up to date")
+			default:
+				if err := selfUpdate(tag); err != nil {
+					fmt.Fprintln(os.Stderr, "error:", err)
+					os.Exit(1)
+				}
+				fmt.Println("Updated", version, "->", tag)
+			}
+			return
+		}
 		org = os.Args[1]
 	}
 	if _, err := tea.NewProgram(newModel(org), tea.WithAltScreen()).Run(); err != nil {

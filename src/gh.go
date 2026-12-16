@@ -43,6 +43,26 @@ type PR struct {
 	Queue string `json:"-"` // "IN QUEUE #1", "AUTO-MERGE" or ""
 }
 
+// clean removes control characters (terminal escape sequences, bells, ...) from text written by other
+// people – PR titles, descriptions, check names – so it can never drive the user's terminal.
+// Newlines are kept, tabs become spaces.
+func clean(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n':
+			return r
+		case r == '\t':
+			return ' '
+		case r < 0x20 || (r >= 0x7f && r < 0xa0):
+			return -1
+		}
+		return r
+	}, s)
+}
+
+// cleanLine is clean for single-line text.
+func cleanLine(s string) string { return strings.ReplaceAll(clean(s), "\n", " ") }
+
 func gh(args ...string) (string, error) { return ghIn("", args...) }
 
 // ghIn runs gh with the given text on stdin.
@@ -58,7 +78,7 @@ func ghIn(stdin string, args ...string) (string, error) {
 		if msg == "" {
 			msg = err.Error()
 		}
-		return "", errors.New(msg)
+		return "", errors.New(cleanLine(msg))
 	}
 	return stdout.String(), nil
 }
@@ -149,6 +169,20 @@ func fetchDetail(org string, pr PR) prDetail {
 		d.Err = err.Error()
 	} else if err := json.Unmarshal([]byte(out), &d); err != nil {
 		d.Err = err.Error()
+	}
+	d.Body = clean(d.Body)
+	d.HeadRefName, d.BaseRefName = cleanLine(d.HeadRefName), cleanLine(d.BaseRefName)
+	for i := range d.Labels {
+		d.Labels[i].Name = cleanLine(d.Labels[i].Name)
+	}
+	for i := range d.ReviewRequests {
+		d.ReviewRequests[i].Login, d.ReviewRequests[i].Name = cleanLine(d.ReviewRequests[i].Login), cleanLine(d.ReviewRequests[i].Name)
+	}
+	for i := range d.LatestReviews {
+		d.LatestReviews[i].Author.Login = cleanLine(d.LatestReviews[i].Author.Login)
+	}
+	for i := range d.StatusCheckRollup {
+		d.StatusCheckRollup[i].Name, d.StatusCheckRollup[i].Context = cleanLine(d.StatusCheckRollup[i].Name), cleanLine(d.StatusCheckRollup[i].Context)
 	}
 	return d
 }
@@ -271,8 +305,11 @@ func fetchPRsFor(org, repo string) ([]PR, error) {
 	}
 	queued := fetchQueueState(org, repo)
 	for i := range prs {
-		prs[i].Repo = repo
-		prs[i].Queue = queued[prs[i].Number]
+		p := &prs[i]
+		p.Repo = repo
+		p.Queue = queued[p.Number]
+		p.Title, p.Author.Login = cleanLine(p.Title), cleanLine(p.Author.Login)
+		p.URL, p.HeadRefName = cleanLine(p.URL), cleanLine(p.HeadRefName)
 	}
 	sort.Slice(prs, func(i, j int) bool { return prs[i].UpdatedAt > prs[j].UpdatedAt })
 	return prs, nil

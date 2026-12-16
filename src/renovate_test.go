@@ -26,6 +26,36 @@ The following updates are currently rate-limited. To force their creation now, c
  - [ ] <!-- manual job -->Check this box to trigger a request for Renovate to run again on this repository
 `
 
+func TestCleanStripsTerminalControlCodes(t *testing.T) {
+	evil := "fix\x1b[2J\x1b]52;c;ZXZpbA==\x07 bug\r\x00"
+	if got := cleanLine(evil); got != "fix[2J]52;c;ZXZpbA== bug" {
+		t.Errorf("control characters survived: %q", got)
+	}
+	if got := clean("a\tb\nc"); got != "a b\nc" {
+		t.Errorf("clean(tab/newline) = %q", got)
+	}
+}
+
+func TestIsNewer(t *testing.T) {
+	cases := []struct {
+		latest, current string
+		want            bool
+	}{
+		{"v0.2.0", "v0.1.0", true},
+		{"v1.0.0", "v0.9.9", true},
+		{"v0.10.0", "v0.9.0", true}, // numeric, not alphabetical
+		{"v0.1.0", "v0.1.0", false},
+		{"v0.1.0", "v0.2.0", false},
+		{"v0.2.0", "dev", false}, // development builds never nag
+		{"garbage", "v0.1.0", false},
+	}
+	for _, c := range cases {
+		if got := isNewer(c.latest, c.current); got != c.want {
+			t.Errorf("isNewer(%q, %q) = %v, want %v", c.latest, c.current, got, c.want)
+		}
+	}
+}
+
 func TestParseDashboard(t *testing.T) {
 	got := parseDashboard("repo", 9, sampleDashboard)
 	if got.IssueNo != 9 || len(got.Items) != 3 {
