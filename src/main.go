@@ -185,7 +185,7 @@ const (
 )
 
 // pages reachable with Tab / Shift+Tab, in order.
-var pages = []screen{screenStart, screenRepos, screenPRs, screenRenovate, screenQueue}
+var pages = []screen{screenStart, screenRepos, screenPRs, screenQueue, screenRenovate}
 
 const (
 	refreshEvery     = 30 * time.Second
@@ -221,6 +221,7 @@ type model struct {
 	toastID       int
 	help          bool
 	update        string // newer release tag, if one exists
+	farewell      string // printed after the program has closed (e.g. after uninstalling)
 	spin          spinner.Model
 
 	loggedIn bool
@@ -285,6 +286,10 @@ type (
 	updateMsg     struct{ tag string } // a newer release exists
 	updateDoneMsg struct {
 		tag string
+		err error
+	}
+	uninstallDoneMsg struct {
+		msg string
 		err error
 	}
 	resultsMsg     struct{ lines []string }
@@ -793,6 +798,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, tickUpdateCheck()
 
+	case uninstallDoneMsg:
+		m.loading = ""
+		if msg.err != nil {
+			m.screen = screenStart
+			m.err = "Uninstall failed: " + msg.err.Error()
+			return m, nil
+		}
+		m.farewell = msg.msg + "\nGoodbye! To install again, see the README."
+		return m, tea.Quit
+
 	case updateDoneMsg:
 		m.loading = ""
 		m.screen = m.act.back
@@ -1018,14 +1033,41 @@ func (m model) onKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 type startItem struct{ id, label string }
 
 func (m model) startItems() []startItem {
+	uninstallItem := startItem{"uninstall", "Uninstall prq"}
 	if !m.loggedIn {
-		return []startItem{{"login", "Log in"}}
+		return []startItem{{"login", "Log in"}, uninstallItem}
 	}
 	items := []startItem{{"continue", "Continue to repositories"}}
 	if len(m.orgs) > 1 {
 		items = append(items, startItem{"org", "Organization  ◂ " + m.org + " ▸"})
 	}
-	return append(items, startItem{"logout", "Log out"})
+	return append(items, startItem{"logout", "Log out"}, uninstallItem)
+}
+
+// confirmUninstall opens the confirmation dialog for removing prq from this computer.
+func (m model) confirmUninstall() (tea.Model, tea.Cmd) {
+	exe, err := ownExecutable()
+	if err == nil {
+		err = checkRemovable(exe)
+	}
+	if err != nil {
+		m.err = "Cannot uninstall: " + err.Error()
+		return m, nil
+	}
+	m.act = action{
+		title: "Uninstall prq?",
+		lines: []string{exe, "Only this file is removed – not gh or your GitHub login"},
+		back:  screenStart,
+		run: func() tea.Cmd {
+			return func() tea.Msg {
+				msg, err := uninstall()
+				return uninstallDoneMsg{msg, err}
+			}
+		},
+	}
+	m.confirmYes = false
+	m.screen = screenConfirm
+	return m, nil
 }
 
 // switchOrg selects the next (d=1) or previous (d=-1) org and reloads its repositories.
@@ -1068,6 +1110,8 @@ func (m model) onStartKey(key string) (tea.Model, tea.Cmd) {
 			return m, runGh("auth", "login", "-h", "github.com")
 		case "logout":
 			return m, runGh("auth", "logout", "-h", "github.com")
+		case "uninstall":
+			return m.confirmUninstall()
 		case "org":
 			return m.switchOrg(1)
 		default:
@@ -1495,16 +1539,16 @@ func (m model) activeTabIndex() int {
 		return 0
 	case screenRepos:
 		return 1
-	case screenRenovate:
-		return 3
 	case screenQueue:
+		return 3
+	case screenRenovate: // Renovate is its own thing, so it sits furthest to the right
 		return 4
 	}
 	return 2 // PRs, and the confirm/result dialogs of PR actions
 }
 
 func (m model) tabs() string {
-	names := []string{"Start", "Repositories", "Pull requests", "Renovate", "Queue"}
+	names := []string{"Start", "Repositories", "Pull requests", "Queue", "Renovate"}
 	rendered := make([]string, len(names))
 	for i, n := range names {
 		if i == m.activeTabIndex() {
@@ -1513,9 +1557,11 @@ func (m model) tabs() string {
 			rendered[i] = inactiveTab.Render(n)
 		}
 	}
-	row := lipgloss.JoinHorizontal(lipgloss.Bottom, rendered...)
-	gap := tabGap.Render(strings.Repeat(" ", max(0, m.width-lipgloss.Width(row)-2)))
-	return lipgloss.JoinHorizontal(lipgloss.Bottom, row, gap)
+	// Renovate is its own thing, so it sits alone at the far right; the gap line fills the space between.
+	left := lipgloss.JoinHorizontal(lipgloss.Bottom, rendered[:len(rendered)-1]...)
+	right := rendered[len(rendered)-1]
+	gap := tabGap.Render(strings.Repeat(" ", max(0, m.width-lipgloss.Width(left)-lipgloss.Width(right)-2)))
+	return lipgloss.JoinHorizontal(lipgloss.Bottom, left, gap, right)
 }
 
 func (m model) statusBar(label, text string) string {
@@ -1823,37 +1869,66 @@ func (m model) View() string {
 // version is set at release time with -ldflags "-X main.version=v1.2.3".
 var version = "dev"
 
+const usage = `usage: prq [--readonly] [org]
+       prq update               update to the newest version
+       prq uninstall [--yes]    remove prq from this computer
+       prq --version
+
+Queue PRs, approve, and trigger Renovate across a GitHub org. Needs the gh CLI.
+--readonly (or PRQ_READONLY=1) turns off every action that changes something on GitHub.
+Press ? inside the program for all keys.`
+
+func fail(err error) {
+	fmt.Fprintln(os.Stderr, "error:", err)
+	os.Exit(1)
+}
+
 func main() {
 	org := ""
-	if len(os.Args) > 1 {
-		switch os.Args[1] {
+	args := os.Args[1:]
+	for i, a := range args {
+		switch a {
 		case "-v", "--version", "version":
 			fmt.Println("prq", version)
 			return
 		case "-h", "--help", "help":
-			fmt.Println("usage: prq [org]\n       prq update\n\nQueue PRs, approve, and trigger Renovate across a GitHub org. Needs the gh CLI.\nPress ? inside the program for all keys.")
+			fmt.Println(usage)
 			return
+		case "--readonly", "-r":
+			readOnly = true
 		case "update":
 			tag, err := latestVersion()
 			switch {
 			case err != nil:
-				fmt.Fprintln(os.Stderr, "error:", err)
-				os.Exit(1)
+				fail(err)
 			case !isNewer(tag, version):
 				fmt.Println("prq", version, "is up to date")
 			default:
 				if err := selfUpdate(tag); err != nil {
-					fmt.Fprintln(os.Stderr, "error:", err)
-					os.Exit(1)
+					fail(err)
 				}
 				fmt.Println("Updated", version, "->", tag)
 			}
 			return
+		case "uninstall":
+			if err := uninstallCLI(args[i+1:]); err != nil {
+				fail(err)
+			}
+			return
+		default:
+			if strings.HasPrefix(a, "-") {
+				fmt.Fprintln(os.Stderr, "unknown option:", a)
+				fmt.Fprintln(os.Stderr, usage)
+				os.Exit(2)
+			}
+			org = a
 		}
-		org = os.Args[1]
 	}
-	if _, err := tea.NewProgram(newModel(org), tea.WithAltScreen()).Run(); err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
-		os.Exit(1)
+	final, err := tea.NewProgram(newModel(org), tea.WithAltScreen()).Run()
+	if err != nil {
+		fail(err)
+	}
+	if fm, ok := final.(model); ok && fm.farewell != "" { // printed after the screen is restored
+		fmt.Println(fm.farewell)
 	}
 }
