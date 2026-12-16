@@ -30,7 +30,9 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
 echo "Downloading $name ..."
+viagh=0
 if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
+  viagh=1
   # gh uses your login, so this also works while the repository is private
   gh release download ${PRQ_VERSION:+"$PRQ_VERSION"} -R "$REPO" -p "$name" -p checksums.txt -D "$tmp"
 else
@@ -47,6 +49,18 @@ else got="$(shasum -a 256 "$tmp/$name" | cut -d' ' -f1)"; fi
 if [ -z "$want" ] || [ "$want" != "$got" ]; then
   echo "Checksum mismatch - not installing." >&2
   exit 1
+fi
+
+# The checksum only proves the file was not damaged. The build provenance proves who built it:
+# GitHub signed that this exact file came out of this repository's release workflow.
+if [ "$viagh" = 1 ] && gh attestation --help >/dev/null 2>&1; then
+  echo "Verifying build provenance ..."
+  if ! gh attestation verify "$tmp/$name" -R "$REPO" >/dev/null 2>&1; then
+    echo "Build provenance check failed - not installing." >&2
+    exit 1
+  fi
+else
+  echo "Note: build provenance was not checked (needs gh 2.49 or newer, logged in). The checksum was verified." >&2
 fi
 
 mkdir "$tmp/unpacked"

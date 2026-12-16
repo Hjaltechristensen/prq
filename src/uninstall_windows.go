@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,8 +11,37 @@ import (
 	"syscall"
 )
 
+const (
+	createNoWindow       = 0x08000000
+	createNewProcessGrp  = 0x00000200
+	powershellBaseOption = "-NoProfile"
+)
+
+// sameDir reports whether two folder paths are the same folder (case, short names and links aside).
+func sameDir(a, b string) bool {
+	if sa, err := os.Stat(a); err == nil {
+		if sb, err := os.Stat(b); err == nil {
+			return os.SameFile(sa, sb)
+		}
+	}
+	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
+}
+
+func powershell(script string, detached bool) *exec.Cmd {
+	// #nosec G204 -- fixed program; the script is built from our own constants and the folder of this
+	// executable, and is passed base64-encoded so it cannot be misread as extra arguments.
+	cmd := exec.Command("powershell", powershellBaseOption, "-NonInteractive", "-WindowStyle", "Hidden",
+		"-EncodedCommand", psEncode(script))
+	flags := uint32(createNoWindow)
+	if detached {
+		flags |= createNewProcessGrp
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: flags}
+	return cmd
+}
+
 // removeSelf handles Windows, where a running .exe cannot be deleted but can be renamed: it moves the
-// file out of the way and starts a small hidden helper that deletes it once the program has closed.
+// file out of the way and starts a hidden helper that deletes it once the program has closed.
 // If the program lives in the folder install.ps1 uses, that folder is removed from the user's PATH too.
 func removeSelf(exe string) (string, error) {
 	old := exe + ".old"
@@ -21,23 +51,16 @@ func removeSelf(exe string) (string, error) {
 	}
 	dir := filepath.Dir(exe)
 
-	// wait ~3 seconds, delete the renamed file, then the folder if it is empty (rmdir refuses otherwise)
-	script := `ping -n 4 127.0.0.1 >nul & del /f /q "` + old + `" & rmdir "` + dir + `"`
-	helper := exec.Command("cmd", "/C", script)
-	helper.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000} // CREATE_NO_WINDOW
-	_ = helper.Start()                                                                       // best effort; the .old file is harmless if it fails
-
 	note := ""
-	if installDir := filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "prq"); os.Getenv("LOCALAPPDATA") != "" &&
-		strings.EqualFold(dir, installDir) {
-		// the folder name is ours and contains no quote characters, so single-quoting is safe
-		ps := `$d=[Environment]::GetEnvironmentVariable('Path','User') -split ';' | Where-Object { $_ -and $_ -ne '` + dir + `' };` +
-			`[Environment]::SetEnvironmentVariable('Path', ($d -join ';'), 'User')`
-		cmd := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", ps)
-		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
-		if cmd.Run() == nil {
+	if local := os.Getenv("LOCALAPPDATA"); local != "" && sameDir(dir, filepath.Join(local, "Programs", "prq")) {
+		if out, err := powershell(pathCleanupScript(dir), false).CombinedOutput(); err != nil {
+			note = fmt.Sprintf(" (the PATH entry could not be removed: %v %s)", err, strings.TrimSpace(string(out)))
+		} else {
 			note = " (and removed it from your PATH)"
 		}
+	}
+	if err := powershell(deleteLaterScript(old, dir), true).Start(); err != nil {
+		note += fmt.Sprintf(" (%s will have to be deleted by hand: %v)", old, err)
 	}
 	return note, nil
 }

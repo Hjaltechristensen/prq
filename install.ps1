@@ -39,6 +39,21 @@ try {
     $got  = (Get-FileHash (Join-Path $tmp $name) -Algorithm SHA256).Hash
     if (-not $want -or $want -ne $got.ToLower()) { throw "Checksum mismatch - not installing." }
 
+    # The checksum only proves the file was not damaged. The build provenance proves who built it:
+    # GitHub signed that this exact file came out of this repository's release workflow.
+    $canVerify = $false
+    if ($haveGh) {
+        gh attestation --help *> $null
+        $canVerify = ($LASTEXITCODE -eq 0)
+    }
+    if ($canVerify) {
+        Write-Host "Verifying build provenance ..."
+        gh attestation verify (Join-Path $tmp $name) -R $repo *> $null
+        if ($LASTEXITCODE -ne 0) { throw "Build provenance check failed - not installing." }
+    } else {
+        Write-Host "Note: build provenance was not checked (needs gh 2.49 or newer, logged in). The checksum was verified."
+    }
+
     Expand-Archive (Join-Path $tmp $name) -DestinationPath $tmp -Force
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
     # a running prq.exe cannot be overwritten, but it can be renamed out of the way

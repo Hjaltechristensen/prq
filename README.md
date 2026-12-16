@@ -38,7 +38,11 @@ See [SECURITY.md](SECURITY.md) for the details, including how to verify a downlo
 - prq never reads or stores your GitHub token. It only runs `gh`, which owns the login, and it can
   never do more than your own `gh` login is allowed to do.
 - Downloads (installers and self-update) are checked against the release's `checksums.txt`, and the
-  files carry signed build provenance: `gh attestation verify <file> -R Hjaltechristensen/prq`.
+  files carry signed build provenance. The installers and `prq update` verify the provenance
+  automatically when your `gh` is logged in and recent enough (2.49 or newer), and refuse to install
+  if it does not match; with an older `gh` they say that only the checksum was checked. You can also
+  check a downloaded file yourself: `gh attestation verify <file> -R Hjaltechristensen/prq` (it prints
+  nothing outside a terminal, so check the exit code there). Releases before v0.2.1 have no provenance.
 - Text written by other people (PR titles, descriptions, check names) is stripped of terminal
   control codes before it is shown.
 - Every change (queue, approve, ready, re-run, Renovate, update) asks for confirmation first.
