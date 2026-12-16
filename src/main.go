@@ -1494,6 +1494,7 @@ func (m model) statusBar(label, text string) string {
 	if m.update != "" {
 		right = statusKey.Render("↑ "+m.update+" · U") + right
 	}
+	right += statusText.Render("prq " + version) // always visible, on every page
 	textW := max(0, m.width-lipgloss.Width(key)-lipgloss.Width(right))
 	return key + statusText.Width(textW).Render(trunc(text, textW-2)) + right
 }
@@ -1540,7 +1541,7 @@ func (m model) startView(h int) string {
 
 	var parts []string
 	if h >= 22 && m.width >= 50 {
-		parts = append(parts, logo("PR QUEUE"), dim.Render("queue pull requests across your org"), "")
+		parts = append(parts, logo("PR QUEUE"), dim.Render("queue pull requests across your org · "+version), "")
 	}
 	if m.loggedIn && h >= 17 {
 		if m.stats != nil {
