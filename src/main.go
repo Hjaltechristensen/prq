@@ -805,7 +805,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.err = "Uninstall failed: " + msg.err.Error()
 			return m, nil
 		}
-		m.farewell = msg.msg + "\nGoodbye! To install again, see the README."
+		m.farewell = msg.msg + "\n" + goodbye
 		return m, tea.Quit
 
 	case updateDoneMsg:

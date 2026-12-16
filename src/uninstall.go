@@ -30,6 +30,9 @@ func checkRemovable(path string) error {
 	return fmt.Errorf("refusing to remove %s: it is not called prq", path)
 }
 
+// goodbye is shown after a successful uninstall, both on the command line and in the program.
+const goodbye = "Goodbye! To install prq again, see https://github.com/Hjaltechristensen/prq#install"
+
 // uninstall removes the running program and returns a message describing what was done.
 func uninstall() (string, error) {
 	exe, err := ownExecutable()
@@ -75,5 +78,6 @@ func uninstallCLI(args []string) error {
 		return err
 	}
 	fmt.Println(msg)
+	fmt.Println(goodbye)
 	return nil
 }
