@@ -90,6 +90,9 @@ func selfUpdate(tag string) error {
 	if err := verifyChecksum(filepath.Join(tmp, asset), filepath.Join(tmp, "checksums.txt"), asset); err != nil {
 		return err
 	}
+	if err := verifyProvenance(filepath.Join(tmp, asset)); err != nil {
+		return err
+	}
 
 	newExe := exe + ".new"
 	if err := extractBinary(filepath.Join(tmp, asset), bin, newExe); err != nil {
@@ -106,6 +109,19 @@ func selfUpdate(tag string) error {
 	if err := os.Rename(newExe, exe); err != nil {
 		_ = os.Remove(newExe)
 		return fmt.Errorf("%w (is %s writable? otherwise re-run the install script)", err, filepath.Dir(exe))
+	}
+	return nil
+}
+
+// verifyProvenance asks GitHub to confirm that the file was built by this repository's release
+// workflow. A checksum only proves the file is undamaged; this proves where it came from. A gh too old
+// to know the command (before 2.49) skips the check; a failed check stops the update.
+func verifyProvenance(file string) error {
+	if _, err := gh("attestation", "--help"); err != nil {
+		return nil
+	}
+	if _, err := gh("attestation", "verify", file, "-R", releaseRepo); err != nil {
+		return fmt.Errorf("build provenance check failed, update not installed: %w", err)
 	}
 	return nil
 }
