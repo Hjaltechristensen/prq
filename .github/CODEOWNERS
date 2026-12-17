@@ -5,4 +5,5 @@
 /install.sh        @Hjaltechristensen
 /install.ps1       @Hjaltechristensen
 /.github/          @Hjaltechristensen
-/src/update.go     @Hjaltechristensen
+/src/internal/selfmanage/   @Hjaltechristensen
+/src/cmd/                   @Hjaltechristensen

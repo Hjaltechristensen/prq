@@ -1,4 +1,5 @@
-package main
+// Package selfmanage keeps prq itself in order: updating to a newer release and uninstalling.
+package selfmanage
 
 import (
 	"bufio"
@@ -11,8 +12,8 @@ import (
 // Uninstalling removes prq's own executable and nothing else: not gh, not your login, not any
 // other folder. prq keeps no settings or data, so there is nothing more to clean up.
 
-// ownExecutable is the real path of the running program.
-func ownExecutable() (string, error) {
+// OwnExecutable is the real path of the running program.
+func OwnExecutable() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return "", err
@@ -20,9 +21,9 @@ func ownExecutable() (string, error) {
 	return filepath.EvalSymlinks(exe)
 }
 
-// checkRemovable refuses anything that is not a program called prq / prq.exe, so a mistake can never
+// CheckRemovable refuses anything that is not a program called prq / prq.exe, so a mistake can never
 // delete some other file.
-func checkRemovable(path string) error {
+func CheckRemovable(path string) error {
 	switch strings.ToLower(filepath.Base(path)) {
 	case "prq", "prq.exe":
 		return nil
@@ -30,16 +31,16 @@ func checkRemovable(path string) error {
 	return fmt.Errorf("refusing to remove %s: it is not called prq", path)
 }
 
-// goodbye is shown after a successful uninstall, both on the command line and in the program.
-const goodbye = "Goodbye! To install prq again, see https://github.com/Hjaltechristensen/prq#install"
+// Goodbye is shown after a successful uninstall, both on the command line and in the program.
+const Goodbye = "Goodbye! To install prq again, see https://github.com/Hjaltechristensen/prq#install"
 
-// uninstall removes the running program and returns a message describing what was done.
-func uninstall() (string, error) {
-	exe, err := ownExecutable()
+// Uninstall removes the running program and returns a message describing what was done.
+func Uninstall() (string, error) {
+	exe, err := OwnExecutable()
 	if err != nil {
 		return "", err
 	}
-	if err := checkRemovable(exe); err != nil {
+	if err := CheckRemovable(exe); err != nil {
 		return "", err
 	}
 	note, err := removeSelf(exe) // platform specific
@@ -49,8 +50,8 @@ func uninstall() (string, error) {
 	return "Removed " + exe + note, nil
 }
 
-// uninstallCLI is `prq uninstall [--yes]`.
-func uninstallCLI(args []string) error {
+// UninstallCLI is `prq uninstall [--yes]`.
+func UninstallCLI(args []string) error {
 	yes := false
 	for _, a := range args {
 		if a != "--yes" && a != "-y" {
@@ -58,11 +59,11 @@ func uninstallCLI(args []string) error {
 		}
 		yes = true
 	}
-	exe, err := ownExecutable()
+	exe, err := OwnExecutable()
 	if err != nil {
 		return err
 	}
-	if err := checkRemovable(exe); err != nil {
+	if err := CheckRemovable(exe); err != nil {
 		return err
 	}
 	if !yes {
@@ -73,11 +74,11 @@ func uninstallCLI(args []string) error {
 			return nil
 		}
 	}
-	msg, err := uninstall()
+	msg, err := Uninstall()
 	if err != nil {
 		return err
 	}
 	fmt.Println(msg)
-	fmt.Println(goodbye)
+	fmt.Println(Goodbye)
 	return nil
 }

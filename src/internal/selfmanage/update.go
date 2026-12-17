@@ -1,4 +1,4 @@
-package main
+package selfmanage
 
 import (
 	"archive/tar"
@@ -15,15 +15,22 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"prq/internal/adapter/ghcli"
+	"prq/internal/core"
 )
+
+// gh runs the GitHub CLI; downloads and the version lookup go through it so they also work while the
+// repo is private and so the user's login is never handled here.
+func gh(args ...string) (string, error) { return ghcli.Run(args...) }
 
 // releaseRepo is where releases (and therefore updates) come from.
 const releaseRepo = "Hjaltechristensen/prq"
 
-// latestVersion asks GitHub (through gh, so it also works for a private repo) for the newest release tag.
-func latestVersion() (string, error) {
+// LatestVersion asks GitHub (through gh, so it also works for a private repo) for the newest release tag.
+func LatestVersion() (string, error) {
 	out, err := gh("api", "repos/"+releaseRepo+"/releases/latest", "--jq", ".tag_name")
-	return cleanLine(strings.TrimSpace(out)), err
+	return core.CleanLine(strings.TrimSpace(out)), err
 }
 
 // parseVersion turns "v1.2.3" into [1 2 3]; ok is false for anything else (like "dev").
@@ -42,9 +49,9 @@ func parseVersion(v string) (parts [3]int, ok bool) {
 	return parts, true
 }
 
-// isNewer reports whether latest is a higher version than current. Unknown formats are never "newer",
+// IsNewer reports whether latest is a higher version than current. Unknown formats are never "newer",
 // so a development build never nags.
-func isNewer(latest, current string) bool {
+func IsNewer(latest, current string) bool {
 	l, ok1 := parseVersion(latest)
 	c, ok2 := parseVersion(current)
 	if !ok1 || !ok2 {
@@ -58,9 +65,9 @@ func isNewer(latest, current string) bool {
 	return false
 }
 
-// selfUpdate downloads the release for this OS/CPU, checks it against checksums.txt and replaces the
+// SelfUpdate downloads the release for this OS/CPU, checks it against checksums.txt and replaces the
 // running executable. The new version is used the next time the program starts.
-func selfUpdate(tag string) error {
+func SelfUpdate(tag string) error {
 	if _, ok := parseVersion(tag); !ok {
 		return fmt.Errorf("unexpected version %q", tag)
 	}

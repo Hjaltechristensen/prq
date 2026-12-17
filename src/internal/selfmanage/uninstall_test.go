@@ -1,4 +1,4 @@
-package main
+package selfmanage
 
 import "testing"
 
@@ -11,8 +11,8 @@ func TestCheckRemovable(t *testing.T) {
 		"/home/u/prq-notes.txt":     false,
 		"/tmp/go-build123/exe/main": false,
 	} {
-		if got := checkRemovable(path) == nil; got != want {
-			t.Errorf("checkRemovable(%q) = %v, want %v", path, got, want)
+		if got := CheckRemovable(path) == nil; got != want {
+			t.Errorf("CheckRemovable(%q) = %v, want %v", path, got, want)
 		}
 	}
 }

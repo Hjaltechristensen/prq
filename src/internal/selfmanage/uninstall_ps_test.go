@@ -1,4 +1,4 @@
-package main
+package selfmanage
 
 import (
 	"encoding/base64"

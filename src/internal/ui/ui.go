@@ -1,4 +1,6 @@
-package main
+// Package ui is the terminal user interface (Bubble Tea). It talks to the outside world only through
+// the core.Backend port it is given, so it works the same with GitHub and with the demo data.
+package ui
 
 import (
 	"errors"
@@ -13,6 +15,9 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/termenv"
+
+	"prq/internal/core"
+	"prq/internal/selfmanage"
 )
 
 // seg is a piece of a row with its own style.
@@ -61,12 +66,12 @@ func trunc(s string, n int) string {
 // ---- generic selectable list with non-selectable headings and spacers ----
 
 type row struct {
-	header string // heading text (non-selectable)
-	note   string // dim text after a heading
-	spacer bool   // empty separator line (non-selectable)
-	repo   string // repo screen
-	pr     *PR    // PR and queue screens
-	rv     *rvItem // Renovate screen
+	header string             // heading text (non-selectable)
+	note   string             // dim text after a heading
+	spacer bool               // empty separator line (non-selectable)
+	repo   string             // repo screen
+	pr     *core.PR           // PR and queue screens
+	rv     *core.RenovateItem // Renovate screen
 }
 
 func (r row) selectable() bool { return r.header == "" && !r.spacer }
@@ -192,9 +197,8 @@ const (
 	updateCheckEvery = time.Hour
 )
 
-// readOnly (PRQ_READONLY=1) turns off every action that changes something on GitHub: queue, approve,
-// ready, re-run and Renovate. Browsing, filtering and self-update still work.
-var readOnly = os.Getenv("PRQ_READONLY") != ""
+// methods are the merge methods the user can cycle through with "s".
+var methods = []string{"squash", "merge", "rebase"}
 
 var sortNames = []string{"updated", "number", "author", "oldest"}
 
@@ -209,7 +213,9 @@ type action struct {
 }
 
 type model struct {
-	be            Backend // the only way the UI reaches GitHub (or the demo data)
+	be            core.Backend // the only way the UI reaches GitHub (or the demo data)
+	version       string
+	readOnly      bool // refuse every action that changes something on GitHub (queue, approve, ...)
 	org           string
 	orgArg        string // org given on the command line (kept after logout)
 	orgs          []string
@@ -229,7 +235,7 @@ type model struct {
 	user     string
 	authErr  string
 	startCur int
-	stats    *stats
+	stats    *core.Stats
 
 	repos    []string
 	repoList list
@@ -237,7 +243,7 @@ type model struct {
 	prsFor   string // key of the repo selection the PR list was loaded for
 
 	// pull requests
-	prData      map[string][]PR
+	prData      map[string][]core.PR
 	prSel       map[string]bool // selected PRs by "repo#number", survives refreshes and filtering
 	prList      list
 	queueList   list
@@ -246,7 +252,7 @@ type model struct {
 	greenOnly   bool
 	sortMode    int
 	showDetail  bool
-	detail      map[string]*prDetail // nil value: still loading
+	detail      map[string]*core.PRDetail // nil value: still loading
 	refreshing  bool
 	lastRefresh time.Time
 	flash       map[string]bool // PRs whose checks just changed
@@ -273,16 +279,16 @@ type (
 		repos []string
 		err   error
 	}
-	statsMsg struct{ s stats }
+	statsMsg struct{ s core.Stats }
 	prsMsg   struct {
-		byRepo map[string][]PR
+		byRepo map[string][]core.PR
 		err    error
 		silent bool // background refresh
 	}
-	rvMsg      struct{ repos []rvRepo }
-	detailMsg  struct {
+	rvMsg     struct{ repos []core.RenovateRepo }
+	detailMsg struct {
 		key string
-		d   prDetail
+		d   core.PRDetail
 	}
 	updateMsg     struct{ tag string } // a newer release exists
 	updateDoneMsg struct {
@@ -301,12 +307,12 @@ type (
 	updateTickMsg  struct{}
 )
 
-func newModel(org string, be Backend) model {
+func newModel(cfg Config) model {
 	sp := spinner.New()
 	sp.Spinner = spinner.Dot
 	sp.Style = lipgloss.NewStyle().Foreground(colPink)
-	return model{be: be, org: org, orgArg: org, spin: sp, loading: "Checking login…",
-		prSel: map[string]bool{}, detail: map[string]*prDetail{}}
+	return model{be: cfg.Backend, version: cfg.Version, readOnly: cfg.ReadOnly, org: cfg.Org, orgArg: cfg.Org, spin: sp, loading: "Checking login…",
+		prSel: map[string]bool{}, detail: map[string]*core.PRDetail{}}
 }
 
 func tickUpdateCheck() tea.Cmd {
@@ -319,12 +325,13 @@ func tickRefresh() tea.Cmd {
 
 // checkUpdate looks for a newer release in the background. Failures (offline, no access) are silent,
 // and development builds and PRQ_NO_UPDATE_CHECK=1 skip it.
-func checkUpdate(be Backend) tea.Cmd {
-	if be.Name() != "github" || version == "dev" || os.Getenv("PRQ_NO_UPDATE_CHECK") != "" {
+func (m model) checkUpdate() tea.Cmd {
+	version := m.version
+	if m.be.Name() != core.GitHubName || version == "dev" || os.Getenv("PRQ_NO_UPDATE_CHECK") != "" {
 		return nil
 	}
 	return func() tea.Msg {
-		if tag, err := latestVersion(); err == nil && isNewer(tag, version) {
+		if tag, err := selfmanage.LatestVersion(); err == nil && selfmanage.IsNewer(tag, version) {
 			return updateMsg{tag}
 		}
 		return nil
@@ -332,25 +339,25 @@ func checkUpdate(be Backend) tea.Cmd {
 }
 
 func runUpdate(tag string) tea.Cmd {
-	return func() tea.Msg { return updateDoneMsg{tag, selfUpdate(tag)} }
+	return func() tea.Msg { return updateDoneMsg{tag, selfmanage.SelfUpdate(tag)} }
 }
 
-func loadStats(be Backend, org string) tea.Cmd {
+func loadStats(be core.Backend, org string) tea.Cmd {
 	return func() tea.Msg {
 		s, _ := be.Stats(org) // cosmetic: on failure the cards just show zeros
 		return statsMsg{s}
 	}
 }
 
-func loadRenovate(be Backend, org string, repos []string) tea.Cmd {
+func loadRenovate(be core.Backend, org string, repos []string) tea.Cmd {
 	return func() tea.Msg { return rvMsg{be.RenovateDashboards(org, repos)} }
 }
 
-func loadDetail(be Backend, org string, pr PR) tea.Cmd {
+func loadDetail(be core.Backend, org string, pr core.PR) tea.Cmd {
 	return func() tea.Msg { return detailMsg{prKey(pr), be.Detail(org, pr)} }
 }
 
-func prKey(p PR) string { return fmt.Sprintf("%s#%d", p.Repo, p.Number) }
+func prKey(p core.PR) string { return fmt.Sprintf("%s#%d", p.Repo, p.Number) }
 
 // setToast shows a short message for a few seconds.
 func (m *model) setToast(text string) tea.Cmd {
@@ -366,7 +373,7 @@ func copyText(text string) {
 }
 
 // openPR opens the PR in a browser, or copies the URL when the machine has no browser.
-func openPR(be Backend, org string, pr PR) tea.Cmd {
+func openPR(be core.Backend, org string, pr core.PR) tea.Cmd {
 	return func() tea.Msg {
 		if err := be.OpenInBrowser(org, pr); err != nil {
 			copyText(pr.URL)
@@ -376,7 +383,7 @@ func openPR(be Backend, org string, pr PR) tea.Cmd {
 	}
 }
 
-func checkAuth(be Backend) tea.Cmd {
+func checkAuth(be core.Backend) tea.Cmd {
 	return func() tea.Msg {
 		user, err := be.CurrentUser()
 		return authMsg{user, err}
@@ -390,7 +397,7 @@ func runGh(args ...string) tea.Cmd {
 }
 
 // loadRepos resolves the org first if none was given on the command line.
-func loadRepos(be Backend, org string) tea.Cmd {
+func loadRepos(be core.Backend, org string) tea.Cmd {
 	return func() tea.Msg {
 		orgs, _ := be.Orgs() // only used for the org picker
 		if org == "" {
@@ -404,7 +411,7 @@ func loadRepos(be Backend, org string) tea.Cmd {
 	}
 }
 
-func loadPRs(be Backend, org string, repos []string, silent bool) tea.Cmd {
+func loadPRs(be core.Backend, org string, repos []string, silent bool) tea.Cmd {
 	return func() tea.Msg {
 		byRepo, err := be.OpenPRs(org, repos)
 		return prsMsg{byRepo, err, silent}
@@ -412,7 +419,7 @@ func loadPRs(be Backend, org string, repos []string, silent bool) tea.Cmd {
 }
 
 // doAll runs fn on every PR in turn and reports one line per PR.
-func doAll(targets []PR, fn func(PR) (string, error)) tea.Cmd {
+func doAll(targets []core.PR, fn func(core.PR) (string, error)) tea.Cmd {
 	return func() tea.Msg {
 		var lines []string
 		for _, t := range targets {
@@ -461,11 +468,11 @@ func (m model) panelOpen() bool {
 // ---- PR data: filtering, sorting, selection ----
 
 // filterPRs applies the text filter, the green-only toggle and the sort order.
-func (m model) filterPRs(prs []PR) []PR {
+func (m model) filterPRs(prs []core.PR) []core.PR {
 	needle := strings.ToLower(m.filter)
-	out := make([]PR, 0, len(prs))
+	out := make([]core.PR, 0, len(prs))
 	for _, p := range prs {
-		if m.greenOnly && checkState(p) != "pass" {
+		if m.greenOnly && core.CheckState(p) != "pass" {
 			continue
 		}
 		if needle != "" && !strings.Contains(strings.ToLower(fmt.Sprintf("%d %s %s %s", p.Number, p.Title, p.Author.Login, p.Queue)), needle) {
@@ -510,7 +517,7 @@ func (m *model) rebuildPRs(prune bool) {
 			note = fmt.Sprintf("%d open PRs", len(all))
 		}
 		rows = append(rows, row{header: m.org + "/" + repo, note: note})
-		var queued []PR
+		var queued []core.PR
 		for i := range prs {
 			rows = append(rows, row{pr: &prs[i]})
 			visible[prKey(prs[i])] = true
@@ -599,8 +606,8 @@ func (m *model) toggleAllPRs() {
 }
 
 // targetPRs are the selected PRs, or the one under the cursor when nothing is selected.
-func (m model) targetPRs() []PR {
-	var out []PR
+func (m model) targetPRs() []core.PR {
+	var out []core.PR
 	for i, r := range m.prList.rows {
 		if r.pr != nil && m.prList.sel[i] {
 			out = append(out, *r.pr)
@@ -615,7 +622,7 @@ func (m model) targetPRs() []PR {
 }
 
 // cursorPR is the PR under the cursor on the PR or queue page.
-func (m model) cursorPR() *PR {
+func (m model) cursorPR() *core.PR {
 	l := m.prList
 	if m.screen == screenQueue {
 		l = m.queueList
@@ -645,19 +652,19 @@ func (m *model) wantDetail() tea.Cmd {
 
 // applyPRs stores freshly fetched PRs. A background refresh keeps the selection and flashes PRs
 // whose checks changed; a normal load starts from a clean selection.
-func (m *model) applyPRs(byRepo map[string][]PR, silent bool) tea.Cmd {
+func (m *model) applyPRs(byRepo map[string][]core.PR, silent bool) tea.Cmd {
 	var cmd tea.Cmd
 	if silent {
 		old := map[string]string{}
 		for _, prs := range m.prData {
 			for _, p := range prs {
-				old[prKey(p)] = checkState(p)
+				old[prKey(p)] = core.CheckState(p)
 			}
 		}
 		m.flash = map[string]bool{}
 		for _, prs := range byRepo {
 			for _, p := range prs {
-				if was, ok := old[prKey(p)]; ok && was != checkState(p) {
+				if was, ok := old[prKey(p)]; ok && was != core.CheckState(p) {
 					m.flash[prKey(p)] = true
 				}
 			}
@@ -667,7 +674,7 @@ func (m *model) applyPRs(byRepo map[string][]PR, silent bool) tea.Cmd {
 		}
 	} else {
 		m.prSel = map[string]bool{}
-		m.detail = map[string]*prDetail{}
+		m.detail = map[string]*core.PRDetail{}
 		m.flash = nil
 	}
 	m.prData = byRepo
@@ -786,7 +793,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.loading = "Fetching repositories…"
-		return m, tea.Batch(loadRepos(m.be, m.org), checkUpdate(m.be))
+		return m, tea.Batch(loadRepos(m.be, m.org), m.checkUpdate())
 
 	case updateMsg:
 		m.update = msg.tag
@@ -795,7 +802,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case updateTickMsg: // keeps long-running sessions informed too
 		if m.loggedIn && m.update == "" {
-			return m, tea.Batch(tickUpdateCheck(), checkUpdate(m.be))
+			return m, tea.Batch(tickUpdateCheck(), m.checkUpdate())
 		}
 		return m, tickUpdateCheck()
 
@@ -806,7 +813,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.err = "Uninstall failed: " + msg.err.Error()
 			return m, nil
 		}
-		m.farewell = msg.msg + "\n" + goodbye
+		m.farewell = msg.msg + "\n" + selfmanage.Goodbye
 		return m, tea.Quit
 
 	case updateDoneMsg:
@@ -874,7 +881,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				rows = append(rows, row{spacer: true})
 			}
 			note := "nothing waiting"
-			if w := r.waiting(); w > 0 {
+			if w := r.Waiting(); w > 0 {
 				note = fmt.Sprintf("%d waiting", w)
 			}
 			if r.Open > 0 {
@@ -980,7 +987,7 @@ func (m model) onKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "U":
 		if m.update == "" {
-			cmd := m.setToast("You are on the latest version (" + version + ")")
+			cmd := m.setToast("You are on the latest version (" + m.version + ")")
 			return m, cmd
 		}
 		tag := m.update
@@ -989,7 +996,7 @@ func (m model) onKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		m.act = action{
 			title: "Update prq to " + tag + "?",
-			lines: []string{"You have " + version, "Takes effect the next time you start prq"},
+			lines: []string{"You have " + m.version, "Takes effect the next time you start prq"},
 			run:   func() tea.Cmd { return runUpdate(tag) },
 			back:  m.screen,
 		}
@@ -1045,7 +1052,7 @@ func (m model) startItems() []startItem {
 	if len(m.orgs) > 1 {
 		items = append(items, startItem{"org", "Organization  ◂ " + m.org + " ▸"})
 	}
-	if m.be.Name() != "github" { // demo: nothing to log out of, and the real program must not be removed
+	if m.be.Name() != core.GitHubName { // demo: nothing to log out of, and the real program must not be removed
 		return items
 	}
 	return append(items, startItem{"logout", "Log out"}, uninstallItem)
@@ -1053,9 +1060,9 @@ func (m model) startItems() []startItem {
 
 // confirmUninstall opens the confirmation dialog for removing prq from this computer.
 func (m model) confirmUninstall() (tea.Model, tea.Cmd) {
-	exe, err := ownExecutable()
+	exe, err := selfmanage.OwnExecutable()
 	if err == nil {
-		err = checkRemovable(exe)
+		err = selfmanage.CheckRemovable(exe)
 	}
 	if err != nil {
 		m.err = "Cannot uninstall: " + err.Error()
@@ -1067,7 +1074,7 @@ func (m model) confirmUninstall() (tea.Model, tea.Cmd) {
 		back:  screenStart,
 		run: func() tea.Cmd {
 			return func() tea.Msg {
-				msg, err := uninstall()
+				msg, err := selfmanage.Uninstall()
 				return uninstallDoneMsg{msg, err}
 			}
 		},
@@ -1236,16 +1243,16 @@ func (m model) onFilterKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 // prAction prepares a change for the selected PRs (or the one under the cursor) and asks to confirm.
 func (m model) prAction(kind string) (tea.Model, tea.Cmd) {
-	if readOnly {
+	if m.readOnly {
 		cmd := m.setToast("Read-only mode (PRQ_READONLY) – nothing was changed")
 		return m, cmd
 	}
-	var targets []PR
+	var targets []core.PR
 	for _, p := range m.targetPRs() {
 		switch {
 		case kind == "queue" && p.Queue != "": // already queued
 		case kind == "ready" && !p.IsDraft:
-		case kind == "rerun" && checkState(p) != "fail":
+		case kind == "rerun" && core.CheckState(p) != "fail":
 		default:
 			targets = append(targets, p)
 		}
@@ -1266,16 +1273,20 @@ func (m model) prAction(kind string) (tea.Model, tea.Cmd) {
 	switch kind {
 	case "queue":
 		a.title = fmt.Sprintf("Add %d PR(s) to the queue (%s)?", n, method)
-		a.run = func() tea.Cmd { return doAll(targets, func(p PR) (string, error) { return be.Queue(org, method, p) }) }
+		a.run = func() tea.Cmd {
+			return doAll(targets, func(p core.PR) (string, error) { return be.Queue(org, method, p) })
+		}
 	case "approve":
 		a.title = fmt.Sprintf("Approve %d PR(s)?", n)
-		a.run = func() tea.Cmd { return doAll(targets, func(p PR) (string, error) { return be.Approve(org, p) }) }
+		a.run = func() tea.Cmd { return doAll(targets, func(p core.PR) (string, error) { return be.Approve(org, p) }) }
 	case "ready":
 		a.title = fmt.Sprintf("Mark %d draft PR(s) ready for review?", n)
-		a.run = func() tea.Cmd { return doAll(targets, func(p PR) (string, error) { return be.MarkReady(org, p) }) }
+		a.run = func() tea.Cmd { return doAll(targets, func(p core.PR) (string, error) { return be.MarkReady(org, p) }) }
 	case "rerun":
 		a.title = fmt.Sprintf("Re-run failed checks on %d PR(s)?", n)
-		a.run = func() tea.Cmd { return doAll(targets, func(p PR) (string, error) { return be.RerunFailed(org, p) }) }
+		a.run = func() tea.Cmd {
+			return doAll(targets, func(p core.PR) (string, error) { return be.RerunFailed(org, p) })
+		}
 	}
 	for _, t := range targets {
 		a.lines = append(a.lines, fmt.Sprintf("%s#%d  %s", t.Repo, t.Number, trunc(t.Title, 50)))
@@ -1327,11 +1338,11 @@ func (m model) onRenovateKey(key string) (tea.Model, tea.Cmd) {
 	case "q":
 		return m, tea.Quit
 	case "enter":
-		if readOnly {
+		if m.readOnly {
 			cmd := m.setToast("Read-only mode (PRQ_READONLY) – nothing was changed")
 			return m, cmd
 		}
-		var items []rvItem
+		var items []core.RenovateItem
 		for i, r := range l.rows {
 			if r.rv != nil && l.sel[i] {
 				items = append(items, *r.rv)
@@ -1352,7 +1363,7 @@ func (m model) onRenovateKey(key string) (tea.Model, tea.Cmd) {
 		}}
 		rebases := 0
 		for _, it := range items {
-			if !it.waiting() {
+			if !it.Waiting() {
 				rebases++
 			}
 		}
@@ -1394,7 +1405,7 @@ func (m model) onConfirmKey(key string) (tea.Model, tea.Cmd) {
 }
 
 func (m model) confirm() (tea.Model, tea.Cmd) {
-	if readOnly && m.act.mutates { // second line of defence; the actions are already refused earlier
+	if m.readOnly && m.act.mutates { // second line of defence; the actions are already refused earlier
 		m.screen = m.act.back
 		return m, nil
 	}
@@ -1483,7 +1494,7 @@ func (m model) renderRenovate(r row, cursor, selected bool) string {
 		return m.renderHeader(r, m.width)
 	}
 	it := r.rv
-	label := rvSectionLabel(it.Section)
+	label := core.SectionLabel(it.Section)
 	st := yellow
 	switch rvSectionStyle[label] {
 	case "pink":
@@ -1539,7 +1550,7 @@ func (m model) renderPR(r row, cursor, selected bool) string {
 		segs = append(segs, seg{fmt.Sprintf("%-14s ", p.Queue), plain})
 		override = &yellow
 	} else {
-		label := checkLabel(checkState(*p))
+		label := checkLabel(core.CheckState(*p))
 		if m.flash[prKey(*p)] { // checks just changed
 			label.style = label.style.Reverse(true)
 		}
@@ -1597,13 +1608,13 @@ func (m model) statusBar(label, text string) string {
 	if m.update != "" {
 		right = statusKey.Render("↑ "+m.update+" · U") + right
 	}
-	if readOnly {
+	if m.readOnly {
 		right = statusMethod.Render("READ-ONLY") + right
 	}
-	if m.be.Name() != "github" {
+	if m.be.Name() != core.GitHubName {
 		right = statusKey.Render("DEMO") + right
 	}
-	right += statusText.Render("prq " + version) // always visible, on every page
+	right += statusText.Render("prq " + m.version) // always visible, on every page
 	textW := max(0, m.width-lipgloss.Width(key)-lipgloss.Width(right))
 	return key + statusText.Width(textW).Render(trunc(text, textW-2)) + right
 }
@@ -1650,7 +1661,7 @@ func (m model) startView(h int) string {
 
 	var parts []string
 	if h >= 22 && m.width >= 50 {
-		parts = append(parts, logo("PR QUEUE"), dim.Render("queue pull requests across your org · "+version), "")
+		parts = append(parts, logo("PR QUEUE"), dim.Render("queue pull requests across your org · "+m.version), "")
 	}
 	if m.loggedIn && h >= 17 {
 		if m.stats != nil {
@@ -1705,7 +1716,7 @@ func (m model) detailView(w, h int) string {
 	if len(d.StatusCheckRollup) > 0 {
 		lines = append(lines, "", bold.Render("Checks"))
 		for _, c := range d.StatusCheckRollup {
-			l := checkLabel(classify(c))
+			l := checkLabel(core.Classify(c))
 			lines = append(lines, l.style.Render(strings.Fields(l.text)[0])+" "+trunc(max2(c.Name, c.Context), w-6))
 		}
 	}
@@ -1894,73 +1905,24 @@ func (m model) View() string {
 	return lipgloss.JoinVertical(lipgloss.Left, m.tabs(), ctx, body, m.statusBar(label, hint))
 }
 
-// version is set at release time with -ldflags "-X main.version=v1.2.3".
-var version = "dev"
-
-const usage = `usage: prq [--readonly] [--demo] [org]
-       prq update               update to the newest version
-       prq uninstall [--yes]    remove prq from this computer
-       prq --version
-
-Queue PRs, approve, and trigger Renovate across a GitHub org. Needs the gh CLI.
---readonly (or PRQ_READONLY=1) turns off every action that changes something on GitHub.
---demo runs with made-up organisations and PRs: no GitHub, no login, nothing is changed anywhere.
-Press ? inside the program for all keys.`
-
-func fail(err error) {
-	fmt.Fprintln(os.Stderr, "error:", err)
-	os.Exit(1)
+// Config is everything the user interface needs from the outside. Nothing here is a global: the
+// composition root (cmd/prq) decides which adapter to use and passes the rest of the settings in.
+type Config struct {
+	Backend  core.Backend // GitHub (ghcli) or the demo adapter
+	Org      string       // organisation given on the command line, or ""
+	Version  string       // shown in the corner and compared with the newest release
+	ReadOnly bool         // refuse every action that changes something on GitHub
 }
 
-func main() {
-	org := ""
-	var be Backend = ghBackend{}
-	args := os.Args[1:]
-	for i, a := range args {
-		switch a {
-		case "-v", "--version", "version":
-			fmt.Println("prq", version)
-			return
-		case "-h", "--help", "help":
-			fmt.Println(usage)
-			return
-		case "--readonly", "-r":
-			readOnly = true
-		case "--demo":
-			be = newDemoBackend()
-		case "update":
-			tag, err := latestVersion()
-			switch {
-			case err != nil:
-				fail(err)
-			case !isNewer(tag, version):
-				fmt.Println("prq", version, "is up to date")
-			default:
-				if err := selfUpdate(tag); err != nil {
-					fail(err)
-				}
-				fmt.Println("Updated", version, "->", tag)
-			}
-			return
-		case "uninstall":
-			if err := uninstallCLI(args[i+1:]); err != nil {
-				fail(err)
-			}
-			return
-		default:
-			if strings.HasPrefix(a, "-") {
-				fmt.Fprintln(os.Stderr, "unknown option:", a)
-				fmt.Fprintln(os.Stderr, usage)
-				os.Exit(2)
-			}
-			org = a
-		}
-	}
-	final, err := tea.NewProgram(newModel(org, be), tea.WithAltScreen()).Run()
+// Run shows the interface until the user quits. It returns a message to print after the screen has been
+// restored (for example the goodbye after an uninstall), or "".
+func Run(cfg Config) (string, error) {
+	final, err := tea.NewProgram(newModel(cfg), tea.WithAltScreen()).Run()
 	if err != nil {
-		fail(err)
+		return "", err
 	}
-	if fm, ok := final.(model); ok && fm.farewell != "" { // printed after the screen is restored
-		fmt.Println(fm.farewell)
+	if fm, ok := final.(model); ok {
+		return fm.farewell, nil
 	}
+	return "", nil
 }
