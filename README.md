@@ -49,6 +49,13 @@ See [SECURITY.md](SECURITY.md) for the details, including how to verify a downlo
   `prq --readonly` (or the environment variable `PRQ_READONLY=1`) switches all changes off, for
   browsing only; the bottom bar then shows READ-ONLY.
 
+## Try it without GitHub
+
+`prq --demo` runs with made-up organisations, repositories, PRs and Renovate dashboards. It never
+starts `gh`, needs no login and contacts nothing, so it is safe for trying things out and for
+screenshots. Actions work on the fake data (an approved or queued PR shows up as such), and the
+bottom bar shows DEMO. Login, update and uninstall are switched off in demo mode.
+
 ## Uninstall
 
 Run `prq uninstall` (add `--yes` to skip the question), or choose **Uninstall prq** on the start page.
@@ -72,8 +79,8 @@ Move between pages with **Tab** / **Shift+Tab**, inside a page with **↑/↓**.
 |---------------|--------------|
 | Start         | Login/logout through `gh`, org picker, overview cards (open, passing, failing, pending, queued, Renovate). |
 | Repositories  | Select the repos to work on. |
-| Pull requests | Open PRs of the selected repos with check status, age and comments. Queue, approve, mark ready, re-run failed checks. `/` filters, `f` shows passing only, `t` sorts, `d` opens a detail panel. Refreshes itself every 30 seconds. |
-| Renovate      | Reads each repo's *Dependency Dashboard* issue and lists updates Renovate is holding back (rate-limited, pending approval, scheduled, blocked). Enter ticks their boxes so Renovate creates the PRs. |
+| Pull requests | Open PRs of the selected repos with check status, age and comments. Queue, approve, mark ready, re-run failed checks. `/` filters, `f` shows passing only, `t` sorts, `d` opens a detail panel. `S` sweeps: it approves and queues every Renovate PR in the selected repos that has green checks, is not a draft, has no conflict, no requested changes and is not queued yet (the confirmation lists them all first). Refreshes itself every 30 seconds. |
+| Renovate      | Reads each repo's *Dependency Dashboard* issue and lists updates Renovate is holding back (rate-limited, pending approval, scheduled, blocked), plus a *rebase* box for each open Renovate PR. Enter ticks the selected boxes: Renovate then creates the PRs or rebases them on its next run. |
 | Queue         | PRs that are in a merge queue or have auto-merge enabled. |
 
 Every change (queue, approve, ready, re-run, Renovate) asks for confirmation first, defaulting to *No*.
