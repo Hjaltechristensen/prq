@@ -49,6 +49,13 @@ See [SECURITY.md](SECURITY.md) for the details, including how to verify a downlo
   `prq --readonly` (or the environment variable `PRQ_READONLY=1`) switches all changes off, for
   browsing only; the bottom bar then shows READ-ONLY.
 
+## Try it without GitHub
+
+`prq --demo` runs with made-up organisations, repositories, PRs and Renovate dashboards. It never
+starts `gh`, needs no login and contacts nothing, so it is safe for trying things out and for
+screenshots. Actions work on the fake data (an approved or queued PR shows up as such), and the
+bottom bar shows DEMO. Login, update and uninstall are switched off in demo mode.
+
 ## Uninstall
 
 Run `prq uninstall` (add `--yes` to skip the question), or choose **Uninstall prq** on the start page.

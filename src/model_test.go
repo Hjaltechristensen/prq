@@ -13,7 +13,7 @@ func TestReadOnlyRefusesChanges(t *testing.T) {
 	readOnly = true
 	defer func() { readOnly = old }()
 
-	m := newModel("org")
+	m := newModel("org", &demoBackend{})
 	m.loading = "" // a fresh model starts in "Checking login…"
 	m.screen = screenPRs
 	m.chosen = []string{"repo"}
