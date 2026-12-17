@@ -1196,6 +1196,8 @@ func (m model) onPRsKey(key string) (tea.Model, tea.Cmd) {
 		return m.prAction("ready")
 	case "r":
 		return m.prAction("rerun")
+	case "S":
+		return m.renovateSweep()
 	}
 	m.fixLists()
 	cmd := m.wantDetail()
@@ -1744,6 +1746,7 @@ func (m model) helpView(h int) string {
 		{"d", "detail panel (wide terminals)"},
 		{"s", "merge method: squash, merge, rebase"},
 		{"v / e / r", "approve · mark ready · re-run failed checks"},
+		{"S", "sweep: approve + queue all green Renovate PRs"},
 		{"o / y", "open in browser · copy URL"},
 		{"u", "reload (Renovate page)"},
 		{"T", "next colour theme"},
@@ -1849,7 +1852,7 @@ func (m model) View() string {
 				content = lipgloss.JoinHorizontal(lipgloss.Top, left, m.detailView(m.width-lw, h))
 			}
 			label = "PRS"
-			hint = "↑/↓ · Space · Enter queue · / filter · f passing · t sort · d detail · v approve · e ready · r rerun · ? help"
+			hint = "↑/↓ · Space · Enter queue · / filter · f passing · t sort · d detail · v approve · e ready · r rerun · S sweep · ? help"
 			if m.filtering {
 				label, hint = "FILTER", "type to filter · ↑/↓ move · Enter keep · Esc clear"
 			}

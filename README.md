@@ -79,8 +79,8 @@ Move between pages with **Tab** / **Shift+Tab**, inside a page with **↑/↓**.
 |---------------|--------------|
 | Start         | Login/logout through `gh`, org picker, overview cards (open, passing, failing, pending, queued, Renovate). |
 | Repositories  | Select the repos to work on. |
-| Pull requests | Open PRs of the selected repos with check status, age and comments. Queue, approve, mark ready, re-run failed checks. `/` filters, `f` shows passing only, `t` sorts, `d` opens a detail panel. Refreshes itself every 30 seconds. |
-| Renovate      | Reads each repo's *Dependency Dashboard* issue and lists updates Renovate is holding back (rate-limited, pending approval, scheduled, blocked). Enter ticks their boxes so Renovate creates the PRs. |
+| Pull requests | Open PRs of the selected repos with check status, age and comments. Queue, approve, mark ready, re-run failed checks. `/` filters, `f` shows passing only, `t` sorts, `d` opens a detail panel. `S` sweeps: it approves and queues every Renovate PR in the selected repos that has green checks, is not a draft, has no conflict, no requested changes and is not queued yet (the confirmation lists them all first). Refreshes itself every 30 seconds. |
+| Renovate      | Reads each repo's *Dependency Dashboard* issue and lists updates Renovate is holding back (rate-limited, pending approval, scheduled, blocked), plus a *rebase* box for each open Renovate PR. Enter ticks the selected boxes: Renovate then creates the PRs or rebases them on its next run. |
 | Queue         | PRs that are in a merge queue or have auto-merge enabled. |
 
 Every change (queue, approve, ready, re-run, Renovate) asks for confirmation first, defaulting to *No*.
