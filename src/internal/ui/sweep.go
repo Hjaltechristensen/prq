@@ -1,46 +1,20 @@
-package main
+package ui
 
 import (
 	"fmt"
-	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"prq/internal/core"
 )
 
-// isRenovate reports whether a PR author is the Renovate bot (the GitHub app or a self-hosted bot).
-func isRenovate(login string) bool {
-	return strings.Contains(strings.ToLower(login), "renovate")
-}
-
-// sweepTargets picks the Renovate PRs that are safe to approve and queue in one go: green checks, not a
-// draft, no merge conflict, nobody has asked for changes and they are not queued already. Filters on
-// the PR page do not matter here; the sweep always looks at every selected repo.
-func sweepTargets(byRepo map[string][]PR, repos []string) []PR {
-	var out []PR
-	for _, repo := range repos {
-		for _, p := range byRepo[repo] {
-			switch {
-			case !isRenovate(p.Author.Login),
-				p.IsDraft,
-				p.Mergeable == "CONFLICTING",
-				p.ReviewDecision == "CHANGES_REQUESTED",
-				p.Queue != "",
-				checkState(p) != "pass":
-				continue
-			}
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
-// renovateSweep asks to approve and queue every sweepTargets PR in the selected repos.
+// renovateSweep asks to approve and queue every core.SweepTargets PR in the selected repos.
 func (m model) renovateSweep() (tea.Model, tea.Cmd) {
-	if readOnly {
+	if m.readOnly {
 		cmd := m.setToast("Read-only mode (PRQ_READONLY) – nothing was changed")
 		return m, cmd
 	}
-	targets := sweepTargets(m.prData, m.chosen)
+	targets := core.SweepTargets(m.prData, m.chosen)
 	if len(targets) == 0 {
 		cmd := m.setToast("No green Renovate PRs ready to queue")
 		return m, cmd
@@ -49,7 +23,7 @@ func (m model) renovateSweep() (tea.Model, tea.Cmd) {
 	a := action{back: screenPRs, mutates: true}
 	a.title = fmt.Sprintf("Sweep: approve and queue %d green Renovate PR(s) (%s)?", len(targets), method)
 	a.run = func() tea.Cmd {
-		return doAll(targets, func(p PR) (string, error) {
+		return doAll(targets, func(p core.PR) (string, error) {
 			approved := ""
 			if p.ReviewDecision != "APPROVED" {
 				if _, err := be.Approve(org, p); err != nil {

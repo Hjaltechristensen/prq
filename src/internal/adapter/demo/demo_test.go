@@ -1,18 +1,15 @@
-package main
+package demo
 
 import (
+	"strconv"
 	"strings"
 	"testing"
+
+	"prq/internal/core"
 )
 
-func testDemo() *demoBackend {
-	d := &demoBackend{nextPR: map[string]int{}} // no latency
-	d.seed()
-	return d
-}
-
 func TestDemoHasData(t *testing.T) {
-	d := testDemo()
+	d := NewInstant()
 	orgs, _ := d.Orgs()
 	if len(orgs) < 2 {
 		t.Fatalf("orgs = %v", orgs)
@@ -40,8 +37,8 @@ func TestDemoHasData(t *testing.T) {
 }
 
 func TestDemoActionsChangeState(t *testing.T) {
-	d := testDemo()
-	find := func(repo string, n int) PR {
+	d := NewInstant()
+	find := func(repo string, n int) core.PR {
 		prs, _ := d.OpenPRs("acme", []string{repo})
 		for _, p := range prs[repo] {
 			if p.Number == n {
@@ -49,7 +46,7 @@ func TestDemoActionsChangeState(t *testing.T) {
 			}
 		}
 		t.Fatalf("PR %s#%d missing", repo, n)
-		return PR{}
+		return core.PR{}
 	}
 
 	pr := find("api-gateway", 101)
@@ -74,14 +71,14 @@ func TestDemoActionsChangeState(t *testing.T) {
 }
 
 func TestDemoRenovateTick(t *testing.T) {
-	d := testDemo()
+	d := NewInstant()
 	boards := d.RenovateDashboards("acme", []string{"api-gateway"})
 	if len(boards) != 1 || len(boards[0].Items) == 0 {
 		t.Fatalf("no dashboard items: %+v", boards)
 	}
 	it := boards[0].Items[0]
 	before, _ := d.OpenPRs("acme", []string{"api-gateway"})
-	lines := d.TickRenovate("acme", []rvItem{it})
+	lines := d.TickRenovate("acme", []core.RenovateItem{it})
 	if len(lines) != 1 || !strings.HasPrefix(lines[0], "✓") {
 		t.Fatalf("lines = %v", lines)
 	}
@@ -89,21 +86,29 @@ func TestDemoRenovateTick(t *testing.T) {
 	if len(after["api-gateway"]) != len(before["api-gateway"])+1 {
 		t.Error("ticking an unlimit box should make Renovate open a PR")
 	}
-	if again := d.TickRenovate("acme", []rvItem{it}); !strings.HasPrefix(again[0], "✗") {
+	if again := d.TickRenovate("acme", []core.RenovateItem{it}); !strings.HasPrefix(again[0], "✗") {
 		t.Error("an already ticked box must not be ticked twice")
 	}
 }
 
-// The demo adapter must be a stand-in that disables login, update and uninstall.
-func TestDemoStartMenuHasNoLogoutOrUninstall(t *testing.T) {
-	m := newModel("", testDemo())
-	m.loggedIn = true
-	for _, it := range m.startItems() {
-		if it.id == "logout" || it.id == "uninstall" || it.id == "login" {
-			t.Errorf("demo start menu offers %q", it.id)
-		}
+// The sweep rule applied to the demo data must find exactly the green Renovate PRs that are free to queue.
+func TestDemoDataSweepTargets(t *testing.T) {
+	d := NewInstant()
+	repos, _ := d.Repos("acme")
+	prs, _ := d.OpenPRs("acme", repos)
+
+	want := map[string]bool{
+		"api-gateway#101": true, "api-gateway#102": true, "billing-service#55": true,
+		"docs-site#31": true, "docs-site#32": true, "web-app#140": true,
 	}
-	if checkUpdate(m.be) != nil {
-		t.Error("demo mode must not check for updates")
+	for _, p := range core.SweepTargets(prs, repos) {
+		k := p.Repo + "#" + strconv.Itoa(p.Number)
+		if !want[k] {
+			t.Errorf("%s must not be swept", k)
+		}
+		delete(want, k)
+	}
+	for k := range want {
+		t.Errorf("%s should have been swept", k)
 	}
 }

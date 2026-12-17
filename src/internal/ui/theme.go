@@ -1,9 +1,9 @@
-package main
+package ui
 
 import "github.com/charmbracelet/lipgloss"
 
 type theme struct {
-	name                                                                      string
+	name                                                                       string
 	highlight, purple, pink, green, red, yellow, text, bar, grey, logoA, logoB string
 }
 

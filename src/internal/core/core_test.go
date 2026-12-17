@@ -1,4 +1,4 @@
-package main
+package core
 
 import "testing"
 
@@ -28,37 +28,17 @@ The following updates are currently rate-limited. To force their creation now, c
 
 func TestCleanStripsTerminalControlCodes(t *testing.T) {
 	evil := "fix\x1b[2J\x1b]52;c;ZXZpbA==\x07 bug\r\x00"
-	if got := cleanLine(evil); got != "fix[2J]52;c;ZXZpbA== bug" {
+	if got := CleanLine(evil); got != "fix[2J]52;c;ZXZpbA== bug" {
 		t.Errorf("control characters survived: %q", got)
 	}
-	if got := clean("a\tb\nc"); got != "a b\nc" {
-		t.Errorf("clean(tab/newline) = %q", got)
-	}
-}
-
-func TestIsNewer(t *testing.T) {
-	cases := []struct {
-		latest, current string
-		want            bool
-	}{
-		{"v0.2.0", "v0.1.0", true},
-		{"v1.0.0", "v0.9.9", true},
-		{"v0.10.0", "v0.9.0", true}, // numeric, not alphabetical
-		{"v0.1.0", "v0.1.0", false},
-		{"v0.1.0", "v0.2.0", false},
-		{"v0.2.0", "dev", false}, // development builds never nag
-		{"garbage", "v0.1.0", false},
-	}
-	for _, c := range cases {
-		if got := isNewer(c.latest, c.current); got != c.want {
-			t.Errorf("isNewer(%q, %q) = %v, want %v", c.latest, c.current, got, c.want)
-		}
+	if got := Clean("a\tb\nc"); got != "a b\nc" {
+		t.Errorf("Clean(tab/newline) = %q", got)
 	}
 }
 
 func TestParseDashboard(t *testing.T) {
-	got := parseDashboard("repo", 9, sampleDashboard)
-	if got.IssueNo != 9 || len(got.Items) != 5 || got.waiting() != 3 || got.Open != 1 {
+	got := ParseDashboard("repo", 9, sampleDashboard)
+	if got.IssueNo != 9 || len(got.Items) != 5 || got.Waiting() != 3 || got.Open != 1 {
 		t.Fatalf("want 5 items (3 waiting, 2 rebase boxes, 1 open PR) for issue 9, got %+v", got)
 	}
 	first := got.Items[0]
@@ -73,8 +53,8 @@ func TestParseDashboard(t *testing.T) {
 		t.Errorf("bulk item: %+v", got.Items[2])
 	}
 	rebase := got.Items[3]
-	if rebase.Marker != "rebase-branch=renovate/open-one" || rebase.PR != 52 || rebase.waiting() ||
-		rvSectionLabel(rebase.Section) != "rebase" {
+	if rebase.Marker != "rebase-branch=renovate/open-one" || rebase.PR != 52 || rebase.Waiting() ||
+		SectionLabel(rebase.Section) != "rebase" {
 		t.Errorf("rebase box: %+v", rebase)
 	}
 	if all := got.Items[4]; all.Marker != "rebase-all-open-prs" || all.Title != "Rebase all open PRs" {
