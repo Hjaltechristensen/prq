@@ -1,0 +1,43 @@
+class Prq < Formula
+  desc "Terminal UI for working through pull requests across the repos of a GitHub org"
+  homepage "https://github.com/Hjaltechristensen/prq"
+  version "@VERSION@"
+  license "MIT"
+
+  depends_on "gh"
+
+  on_macos do
+    if Hardware::CPU.arm?
+      url "https://github.com/Hjaltechristensen/prq/releases/download/v@VERSION@/prq_darwin_arm64.tar.gz"
+      sha256 "@SHA_DARWIN_ARM64@"
+    else
+      url "https://github.com/Hjaltechristensen/prq/releases/download/v@VERSION@/prq_darwin_amd64.tar.gz"
+      sha256 "@SHA_DARWIN_AMD64@"
+    end
+  end
+
+  on_linux do
+    if Hardware::CPU.arm?
+      url "https://github.com/Hjaltechristensen/prq/releases/download/v@VERSION@/prq_linux_arm64.tar.gz"
+      sha256 "@SHA_LINUX_ARM64@"
+    else
+      url "https://github.com/Hjaltechristensen/prq/releases/download/v@VERSION@/prq_linux_amd64.tar.gz"
+      sha256 "@SHA_LINUX_AMD64@"
+    end
+  end
+
+  def install
+    bin.install "prq"
+  end
+
+  def caveats
+    <<~EOS
+      Update with `brew upgrade prq`, not `prq update`.
+      Log in to GitHub with `gh auth login` (or from inside prq).
+    EOS
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/prq --version")
+  end
+end
