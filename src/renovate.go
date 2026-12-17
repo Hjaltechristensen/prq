@@ -48,12 +48,32 @@ func rvSectionLabel(section string) string {
 		return "scheduled"
 	case "Edited/Blocked":
 		return "blocked"
+	case rvOpenSection:
+		return "rebase"
 	}
 	return strings.ToLower(section)
 }
 
-// parseDashboard extracts the unchecked, actionable boxes. Open PRs (rebase boxes), the "run again"
-// box and everything from "Detected Dependencies" on are left out.
+// rvOpenSection is the dashboard section with the PRs Renovate has already created. Its boxes ask
+// Renovate to rebase a PR (or all of them); every other section holds updates that are still waiting.
+const rvOpenSection = "Open"
+
+// waiting reports whether the item is an update held back by Renovate, as opposed to a rebase box.
+func (it rvItem) waiting() bool { return it.Section != rvOpenSection }
+
+// waiting counts the items that are held back (rebase boxes excluded).
+func (r rvRepo) waiting() int {
+	n := 0
+	for _, it := range r.Items {
+		if it.waiting() {
+			n++
+		}
+	}
+	return n
+}
+
+// parseDashboard extracts the unchecked, actionable boxes: held-back updates and the rebase boxes of
+// open PRs. The "run again" box and everything from "Detected Dependencies" on are left out.
 func parseDashboard(repo string, issueNo int, body string) rvRepo {
 	res := rvRepo{Repo: repo, IssueNo: issueNo}
 	section := ""
@@ -66,10 +86,10 @@ func parseDashboard(repo string, issueNo int, body string) rvRepo {
 			continue
 		}
 		m := rvLine.FindStringSubmatch(line)
-		if m != nil && section == "Open" && strings.HasPrefix(m[1], "rebase-branch=") {
+		if m != nil && section == rvOpenSection && strings.HasPrefix(m[1], "rebase-branch=") {
 			res.Open++
 		}
-		if m == nil || section == "Open" || m[1] == "manual job" || m[1] == "rebase-all-open-prs" {
+		if m == nil || m[1] == "manual job" {
 			continue
 		}
 		it := rvItem{Repo: repo, IssueNo: issueNo, Marker: m[1], Section: section}
@@ -81,6 +101,9 @@ func parseDashboard(repo string, issueNo int, body string) rvRepo {
 			}
 		} else {
 			it.Title = strings.TrimSpace(strings.ReplaceAll(rest, "**", ""))
+		}
+		if m[1] == "rebase-all-open-prs" {
+			it.Title = "Rebase all open PRs" // Renovate's own text is a long sentence
 		}
 		it.Title, it.Section = cleanLine(it.Title), cleanLine(it.Section)
 		res.Items = append(res.Items, it)

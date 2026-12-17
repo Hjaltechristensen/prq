@@ -58,8 +58,8 @@ func TestIsNewer(t *testing.T) {
 
 func TestParseDashboard(t *testing.T) {
 	got := parseDashboard("repo", 9, sampleDashboard)
-	if got.IssueNo != 9 || len(got.Items) != 3 {
-		t.Fatalf("want 3 items for issue 9, got %+v", got)
+	if got.IssueNo != 9 || len(got.Items) != 5 || got.waiting() != 3 || got.Open != 1 {
+		t.Fatalf("want 5 items (3 waiting, 2 rebase boxes, 1 open PR) for issue 9, got %+v", got)
 	}
 	first := got.Items[0]
 	if first.Marker != "unlimit-branch=renovate/vitest-5.x" || first.Title != "Update dependency vitest to v5" ||
@@ -71,5 +71,13 @@ func TestParseDashboard(t *testing.T) {
 	}
 	if got.Items[2].Marker != "create-all-rate-limited-prs" {
 		t.Errorf("bulk item: %+v", got.Items[2])
+	}
+	rebase := got.Items[3]
+	if rebase.Marker != "rebase-branch=renovate/open-one" || rebase.PR != 52 || rebase.waiting() ||
+		rvSectionLabel(rebase.Section) != "rebase" {
+		t.Errorf("rebase box: %+v", rebase)
+	}
+	if all := got.Items[4]; all.Marker != "rebase-all-open-prs" || all.Title != "Rebase all open PRs" {
+		t.Errorf("rebase-all box: %+v", all)
 	}
 }

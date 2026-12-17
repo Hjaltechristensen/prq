@@ -873,12 +873,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if n > 0 {
 				rows = append(rows, row{spacer: true})
 			}
-			note := fmt.Sprintf("nothing waiting · %d PR(s) already open", r.Open)
-			switch {
-			case r.IssueNo == 0:
+			note := "nothing waiting"
+			if w := r.waiting(); w > 0 {
+				note = fmt.Sprintf("%d waiting", w)
+			}
+			if r.Open > 0 {
+				note += fmt.Sprintf(" · %d open PR(s) can be rebased", r.Open)
+			}
+			if r.IssueNo == 0 {
 				note = "no Renovate dashboard"
-			case len(r.Items) > 0:
-				note = fmt.Sprintf("%d waiting · %d PR(s) already open", len(r.Items), r.Open)
 			}
 			rows = append(rows, row{header: m.org + "/" + r.Repo, note: note})
 			for i := range r.Items {
@@ -1345,7 +1348,20 @@ func (m model) onRenovateKey(key string) (tea.Model, tea.Cmd) {
 		a := action{back: screenRenovate, mutates: true, run: func() tea.Cmd {
 			return func() tea.Msg { return resultsMsg{be.TickRenovate(org, items)} }
 		}}
-		a.title = fmt.Sprintf("Tick %d Renovate box(es) so the PRs get created?", len(items))
+		rebases := 0
+		for _, it := range items {
+			if !it.waiting() {
+				rebases++
+			}
+		}
+		switch {
+		case rebases == len(items):
+			a.title = fmt.Sprintf("Ask Renovate to rebase %d PR box(es)?", len(items))
+		case rebases == 0:
+			a.title = fmt.Sprintf("Tick %d Renovate box(es) so the PRs get created?", len(items))
+		default:
+			a.title = fmt.Sprintf("Tick %d Renovate box(es) (create PRs or rebase)?", len(items))
+		}
 		for _, it := range items {
 			a.lines = append(a.lines, fmt.Sprintf("%s  %s", it.Repo, trunc(it.Title, 50)))
 		}
@@ -1454,7 +1470,7 @@ func (m model) renderQueueRow(r row, cursor, selected bool) string {
 	return renderSegs(segs, m.width, cursor, nil)
 }
 
-var rvSectionStyle = map[string]string{"rate-limited": "yellow", "approval": "pink", "blocked": "red"}
+var rvSectionStyle = map[string]string{"rate-limited": "yellow", "approval": "pink", "blocked": "red", "rebase": "dim"}
 
 // renderRenovate draws a waiting Renovate update.
 func (m model) renderRenovate(r row, cursor, selected bool) string {
@@ -1472,6 +1488,8 @@ func (m model) renderRenovate(r row, cursor, selected bool) string {
 		st = pinkBold
 	case "red":
 		st = red
+	case "dim":
+		st = dim
 	}
 	segs := []seg{cursorSeg(cursor), boxSeg(selected), {fmt.Sprintf("%-14s ", label), st}, {it.Title, plain}}
 	if it.PR > 0 {
@@ -1843,7 +1861,7 @@ func (m model) View() string {
 				ctx = dim.Render("  No Renovate updates are waiting – everything Renovate wants to do already has a PR")
 			}
 			label = "RENOVATE"
-			hint = "↑/↓ move · Space select · a all · Enter create PRs · u reload · Tab/Shift+Tab switch page · ? help"
+			hint = "↑/↓ move · Space select · a all · Enter tick boxes (create PRs / rebase) · u reload · Tab/Shift+Tab switch page · ? help"
 		case screenQueue:
 			l := m.queueList
 			ctx = dim.Render(fmt.Sprintf("  %d waiting to merge in the selected repos", len(l.selectable())))
