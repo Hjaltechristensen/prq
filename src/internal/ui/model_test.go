@@ -53,6 +53,55 @@ func TestDemoStartMenuHasNoLogoutOrUninstall(t *testing.T) {
 	}
 }
 
+// Switching account fetches only the overview at once; the repositories wait for the settle timer.
+func TestSwitchOrgDefersRepoFetch(t *testing.T) {
+	m := testModel(false)
+	m.loggedIn, m.orgs, m.org, m.reposFor = true, []string{"acme", "globex"}, "acme", "acme"
+
+	got, _ := m.switchOrg(1)
+	m = got.(model)
+	if m.org != "globex" || m.loading != "" || m.reposInFlight != "" || len(m.repos) != 0 {
+		t.Fatalf("switch must not fetch repos: org=%q loading=%q inFlight=%q", m.org, m.loading, m.reposInFlight)
+	}
+
+	// A timer from an earlier switch does nothing.
+	got, cmd := m.Update(orgSettledMsg{m.orgSeq - 1})
+	if cmd != nil || got.(model).reposInFlight != "" {
+		t.Error("a stale settle timer fetched repos")
+	}
+	// The current one starts the fetch.
+	got, cmd = m.Update(orgSettledMsg{m.orgSeq})
+	if cmd == nil || got.(model).reposInFlight != "globex" {
+		t.Error("the settle timer did not start the repo fetch")
+	}
+}
+
+// Repositories that arrive for an account the picker has left must be dropped.
+func TestStaleReposAreIgnored(t *testing.T) {
+	m := testModel(false)
+	m.loggedIn, m.orgs, m.org = true, []string{"acme", "globex"}, "globex"
+	got, _ := m.Update(reposMsg{org: "acme", orgs: m.orgs, repos: []string{"old"}})
+	if g := got.(model); len(g.repos) != 0 || g.reposFor != "" {
+		t.Errorf("stale repos were applied: %v for %q", g.repos, g.reposFor)
+	}
+}
+
+// Continue before the repositories have arrived waits for them and then opens the page.
+func TestContinueWaitsForRepos(t *testing.T) {
+	m := testModel(false)
+	m.loggedIn, m.orgs, m.org, m.screen = true, []string{"acme", "globex"}, "globex", screenStart
+	got, cmd := m.switchTab(1)
+	m = got.(model)
+	if cmd == nil || m.loading == "" || !m.wantRepos || m.reposInFlight != "globex" {
+		t.Fatal("Continue did not start fetching the repositories")
+	}
+	got, _ = m.Update(reposMsg{org: "globex", orgs: m.orgs, repos: []string{"r1"}})
+	m = got.(model)
+	if m.screen != screenRepos || m.loading != "" || m.wantRepos {
+		t.Errorf("repos page not opened: screen=%v loading=%q want=%v", m.screen, m.loading, m.wantRepos)
+	}
+}
+
 // The version and read-only state come from the Config, not from globals.
 func TestConfigReachesTheModel(t *testing.T) {
 	m := testModel(true)
