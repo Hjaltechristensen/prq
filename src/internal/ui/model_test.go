@@ -3,6 +3,7 @@ package ui
 import (
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -117,6 +118,25 @@ func TestStatCardsAreEqualWidthAndAlwaysShown(t *testing.T) {
 	top := strings.Split(loaded, "\n")[0]
 	if n := strings.Count(top, "╮"); n != 6 || lipgloss.Width(top)%n != 0 {
 		t.Errorf("want 6 equal cards, got %d corners on a %d wide row", n, lipgloss.Width(top))
+	}
+}
+
+// The refresh clock starts empty, ends full and never leaves the glyph range.
+func TestRefreshClockFillsUp(t *testing.T) {
+	now := time.Now()
+	for _, c := range []struct {
+		next time.Time
+		want string
+	}{
+		{now.Add(refreshEvery), "○"},
+		{now.Add(refreshEvery / 2), "◑"},
+		{now.Add(time.Second), "●"},
+		{now.Add(-time.Minute), "●"},     // overdue: still full
+		{now.Add(2 * refreshEvery), "○"}, // far away: still empty
+	} {
+		if got := refreshClock(c.next); got != c.want {
+			t.Errorf("clock %v away = %q, want %q", time.Until(c.next).Round(time.Second), got, c.want)
+		}
 	}
 }
 
