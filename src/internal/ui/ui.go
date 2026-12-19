@@ -195,6 +195,10 @@ var pages = []screen{screenStart, screenRepos, screenPRs, screenQueue, screenRen
 const (
 	refreshEvery     = 30 * time.Second
 	updateCheckEvery = time.Hour
+
+	// orgSwitchDelay is how long the account picker must sit still before its repositories are fetched,
+	// so flicking through accounts only costs the (cheap) overview cards, not a repo listing per step.
+	orgSwitchDelay = 500 * time.Millisecond
 )
 
 // methods are the merge methods the user can cycle through with "s".
@@ -237,10 +241,15 @@ type model struct {
 	startCur int
 	stats    *core.Stats
 
-	repos    []string
-	repoList list
-	chosen   []string
-	prsFor   string // key of the repo selection the PR list was loaded for
+	repos         []string
+	statsOrg      string // the account whose overview cards were last requested
+	reposFor      string // the account m.repos belongs to; differs from org while the picker is moving
+	reposInFlight string // the account whose repositories are being fetched right now
+	orgSeq        int    // bumped on every account switch; a settle timer only counts if it still matches
+	wantRepos     bool   // Continue was pressed before the repositories arrived: open the page when they do
+	repoList      list
+	chosen        []string
+	prsFor        string // key of the repo selection the PR list was loaded for
 
 	// pull requests
 	prData      map[string][]core.PR
@@ -279,8 +288,12 @@ type (
 		repos []string
 		err   error
 	}
-	statsMsg struct{ s core.Stats }
-	prsMsg   struct {
+	statsMsg struct {
+		org string
+		s   core.Stats
+	}
+	orgSettledMsg struct{ seq int } // the account picker has been still for orgSwitchDelay
+	prsMsg        struct {
 		byRepo map[string][]core.PR
 		err    error
 		silent bool // background refresh
@@ -345,7 +358,7 @@ func runUpdate(tag string) tea.Cmd {
 func loadStats(be core.Backend, org string) tea.Cmd {
 	return func() tea.Msg {
 		s, _ := be.Stats(org) // cosmetic: on failure the cards just show zeros
-		return statsMsg{s}
+		return statsMsg{org, s}
 	}
 }
 
@@ -720,6 +733,16 @@ func (m *model) reload() tea.Cmd {
 
 // switchTab moves to the next (d=1) or previous (d=-1) page, skipping pages that are unavailable.
 func (m model) switchTab(d int) (tea.Model, tea.Cmd) {
+	if d > 0 && m.screen == screenStart && m.loggedIn && m.reposFor != m.org {
+		// Continue before the repositories arrived: wait for them (starting the fetch if need be).
+		m.wantRepos = true
+		m.loading = "Fetching repositories…"
+		if m.reposInFlight == m.org {
+			return m, nil
+		}
+		m.reposInFlight = m.org
+		return m, loadRepos(m.be, m.org)
+	}
 	cur := 0
 	for i, s := range pages {
 		if s == m.screen {
@@ -787,12 +810,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.authErr = msg.err.Error()
 			}
 			m.org = m.orgArg
-			m.repos, m.chosen, m.prsFor, m.rvFor = nil, nil, "", ""
+			m.repos, m.chosen, m.prsFor, m.rvFor, m.reposFor, m.reposInFlight, m.statsOrg, m.wantRepos = nil, nil, "", "", "", "", "", false
 			m.repoList, m.prList, m.queueList, m.rvList = list{}, list{}, list{}, list{}
 			m.prData, m.prSel, m.stats = nil, map[string]bool{}, nil
 			return m, nil
 		}
 		m.loading = "Fetching repositories…"
+		m.reposInFlight = m.org
 		return m, tea.Batch(loadRepos(m.be, m.org), m.checkUpdate())
 
 	case updateMsg:
@@ -832,12 +856,20 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, checkAuth(m.be)
 
 	case reposMsg:
+		if m.reposInFlight == msg.org {
+			m.reposInFlight = ""
+		}
+		if msg.err == nil && m.org != "" && msg.org != m.org {
+			return m, nil // the picker has moved on; these repositories belong to another account
+		}
 		m.loading = ""
 		if msg.err != nil {
+			m.wantRepos = false
 			m.err = "Failed to fetch repos: " + msg.err.Error()
 			return m, nil
 		}
 		m.org = msg.org
+		m.reposFor = msg.org
 		m.orgs = msg.orgs
 		m.repos = msg.repos
 		rows := make([]row, len(msg.repos))
@@ -846,12 +878,32 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.repoList = newList(rows)
 		m.prsFor, m.rvFor, m.chosen = "", "", nil
-		m.prData, m.prSel, m.stats = nil, map[string]bool{}, nil
+		m.prData, m.prSel = nil, map[string]bool{}
 		m.prList, m.queueList, m.rvList = list{}, list{}, list{}
 		m.fixLists()
-		return m, loadStats(m.be, m.org)
+		var cmds []tea.Cmd
+		if m.statsOrg != m.org { // not already fetched by switchOrg
+			m.statsOrg = m.org
+			cmds = append(cmds, loadStats(m.be, m.org))
+		}
+		if m.wantRepos { // Continue was pressed while we were fetching
+			m.wantRepos = false
+			next, cmd := m.switchTab(1)
+			return next, tea.Batch(append(cmds, cmd)...)
+		}
+		return m, tea.Batch(cmds...)
+
+	case orgSettledMsg:
+		if msg.seq != m.orgSeq || m.reposFor == m.org || m.reposInFlight == m.org {
+			return m, nil
+		}
+		m.reposInFlight = m.org
+		return m, loadRepos(m.be, m.org)
 
 	case statsMsg:
+		if msg.org != m.org {
+			return m, nil // stale: the picker has moved on
+		}
 		m.stats = &msg.s
 		return m, nil
 
@@ -1084,7 +1136,9 @@ func (m model) confirmUninstall() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// switchOrg selects the next (d=1) or previous (d=-1) org and reloads its repositories.
+// switchOrg selects the next (d=1) or previous (d=-1) account. Only the overview cards are fetched at
+// once; the repositories follow when the picker has been still for orgSwitchDelay, or when the user
+// presses Continue, whichever comes first.
 func (m model) switchOrg(d int) (tea.Model, tea.Cmd) {
 	cur := 0
 	for i, o := range m.orgs {
@@ -1093,8 +1147,15 @@ func (m model) switchOrg(d int) (tea.Model, tea.Cmd) {
 		}
 	}
 	m.org = m.orgs[((cur+d)%len(m.orgs)+len(m.orgs))%len(m.orgs)]
-	m.loading = "Fetching repositories…"
-	return m, loadRepos(m.be, m.org)
+	m.orgSeq++
+	seq := m.orgSeq
+	m.statsOrg = m.org
+	// What belonged to the previous account is gone.
+	m.repos, m.chosen, m.prsFor, m.rvFor, m.reposFor = nil, nil, "", "", ""
+	m.repoList, m.prList, m.queueList, m.rvList = list{}, list{}, list{}, list{}
+	m.prData, m.prSel, m.stats = nil, map[string]bool{}, nil
+	settle := tea.Tick(orgSwitchDelay, func(time.Time) tea.Msg { return orgSettledMsg{seq} })
+	return m, tea.Batch(loadStats(m.be, m.org), settle)
 }
 
 func (m model) onStartKey(key string) (tea.Model, tea.Cmd) {
