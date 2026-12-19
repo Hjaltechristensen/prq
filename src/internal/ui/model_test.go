@@ -1,9 +1,11 @@
 package ui
 
 import (
+	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"prq/internal/adapter/demo"
 	"prq/internal/core"
@@ -99,6 +101,22 @@ func TestContinueWaitsForRepos(t *testing.T) {
 	m = got.(model)
 	if m.screen != screenRepos || m.loading != "" || m.wantRepos {
 		t.Errorf("repos page not opened: screen=%v loading=%q want=%v", m.screen, m.loading, m.wantRepos)
+	}
+}
+
+// The overview cards are always there and always the same width, loaded or not.
+func TestStatCardsAreEqualWidthAndAlwaysShown(t *testing.T) {
+	m := testModel(false)
+	m.width = 120
+	loading := m.statCards()
+	m.stats = &core.Stats{Open: 12, Green: 3, Failing: 0, Pending: 1234567, Queued: 2, Renovate: 40}
+	loaded := m.statCards()
+	if lipgloss.Width(loading) != lipgloss.Width(loaded) {
+		t.Errorf("cards change width when numbers arrive: %d -> %d", lipgloss.Width(loading), lipgloss.Width(loaded))
+	}
+	top := strings.Split(loaded, "\n")[0]
+	if n := strings.Count(top, "╮"); n != 6 || lipgloss.Width(top)%n != 0 {
+		t.Errorf("want 6 equal cards, got %d corners on a %d wide row", n, lipgloss.Width(top))
 	}
 }
 
