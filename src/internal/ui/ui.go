@@ -1685,21 +1685,37 @@ func (m model) centered(content string, h int) string {
 }
 
 // statCards is the org overview row on the start page.
+// The cards are always shown; while the numbers are still loading each one shows a spinner in its own
+// colour. All cards share one width: the widest label or number, so they never jump when numbers arrive.
 func (m model) statCards() string {
-	s := m.stats
 	type card struct {
 		n     int
 		label string
 		style lipgloss.Style
+	}
+	var s core.Stats
+	if m.stats != nil {
+		s = *m.stats
 	}
 	cards := []card{{s.Open, "open PRs", bold}, {s.Green, "passing", green}, {s.Failing, "failing", red},
 		{s.Pending, "pending", yellow}, {s.Queued, "in queue", pinkBold}, {s.Renovate, "renovate", bold}}
 	if m.width < 80 { // narrow terminal: keep the essentials
 		cards = []card{cards[0], cards[1], cards[2], cards[4]}
 	}
+	inner := 0
+	for _, c := range cards {
+		inner = max(inner, lipgloss.Width(c.label), lipgloss.Width(fmt.Sprint(c.n)))
+	}
+	box := cardStyle.Width(inner + cardStyle.GetHorizontalPadding()).Align(lipgloss.Center)
 	rendered := make([]string, len(cards))
 	for i, c := range cards {
-		rendered[i] = cardStyle.Render(lipgloss.JoinVertical(lipgloss.Center, c.style.Bold(true).Render(fmt.Sprint(c.n)), dim.Render(c.label)))
+		value := c.style.Bold(true).Render(fmt.Sprint(c.n))
+		if m.stats == nil {
+			sp := m.spin // a copy, so the shared spinner keeps its own colour
+			sp.Style = c.style
+			value = strings.TrimSpace(sp.View())
+		}
+		rendered[i] = box.Render(lipgloss.JoinVertical(lipgloss.Center, value, dim.Render(c.label)))
 	}
 	return lipgloss.JoinHorizontal(lipgloss.Top, rendered...)
 }
@@ -1725,12 +1741,7 @@ func (m model) startView(h int) string {
 		parts = append(parts, logo("PR QUEUE"), dim.Render("queue pull requests across your org · "+m.version), "")
 	}
 	if m.loggedIn && h >= 17 {
-		if m.stats != nil {
-			parts = append(parts, m.statCards())
-		} else {
-			parts = append(parts, dim.Render("loading overview…"))
-		}
-		parts = append(parts, "")
+		parts = append(parts, m.statCards(), "")
 	}
 	parts = append(parts, menu)
 	return m.centered(lipgloss.JoinVertical(lipgloss.Center, parts...), h)
