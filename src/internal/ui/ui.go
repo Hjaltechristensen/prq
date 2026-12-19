@@ -264,6 +264,7 @@ type model struct {
 	detail      map[string]*core.PRDetail // nil value: still loading
 	refreshing  bool
 	lastRefresh time.Time
+	nextRefresh time.Time       // when the next background refresh fires; drives the clock in the status line
 	flash       map[string]bool // PRs whose checks just changed
 
 	// renovate
@@ -325,7 +326,18 @@ func newModel(cfg Config) model {
 	sp.Spinner = spinner.Dot
 	sp.Style = lipgloss.NewStyle().Foreground(colPink)
 	return model{be: cfg.Backend, version: cfg.Version, readOnly: cfg.ReadOnly, org: cfg.Org, orgArg: cfg.Org, spin: sp, loading: "Checking login…",
-		prSel: map[string]bool{}, detail: map[string]*core.PRDetail{}}
+		prSel: map[string]bool{}, detail: map[string]*core.PRDetail{}, nextRefresh: time.Now().Add(refreshEvery)}
+}
+
+// staleAfter is how old the data may get before the status line warns about it: two missed refreshes.
+const staleAfter = 75 * time.Second
+
+// refreshClock draws how far the countdown to the next refresh has come, as a circle that fills up.
+func refreshClock(next time.Time) string {
+	frames := []string{"○", "◔", "◑", "◕", "●"}
+	p := 1 - float64(time.Until(next))/float64(refreshEvery)
+	i := int(p * float64(len(frames)))
+	return frames[min(max(i, 0), len(frames)-1)]
 }
 
 func tickUpdateCheck() tea.Cmd {
@@ -989,6 +1001,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case refreshTickMsg:
 		cmds := []tea.Cmd{tickRefresh()}
+		m.nextRefresh = time.Now().Add(refreshEvery)
 		onPRPage := m.screen == screenPRs || m.screen == screenQueue
 		if onPRPage && m.loading == "" && m.err == "" && !m.filtering && !m.refreshing && m.prsFor != "" {
 			m.refreshing = true
@@ -1925,7 +1938,11 @@ func (m model) View() string {
 			if m.refreshing {
 				parts = append(parts, m.spin.View()+"refreshing")
 			} else if !m.lastRefresh.IsZero() {
-				parts = append(parts, "updated "+age(m.lastRefresh.Format(time.RFC3339))+" ago")
+				if time.Since(m.lastRefresh) > staleAfter { // refreshes have been failing: say so
+					parts = append(parts, yellow.Render("updated "+age(m.lastRefresh.Format(time.RFC3339))+" ago"))
+				} else {
+					parts = append(parts, refreshClock(m.nextRefresh))
+				}
 			}
 			ctx = dim.Render("  " + strings.Join(parts, " · "))
 			content = l.view(h, m.renderPR)
