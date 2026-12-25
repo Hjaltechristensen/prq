@@ -27,6 +27,7 @@ var (
 	repoBadge                      lipgloss.Style
 	statusKey, statusText          lipgloss.Style
 	statusOrg, statusMethod        lipgloss.Style
+	statusAlert                    lipgloss.Style
 	dialogBox, errorBox            lipgloss.Style
 	button, buttonOn               lipgloss.Style
 	toastStyle, cardStyle          lipgloss.Style
@@ -69,6 +70,7 @@ func applyTheme(i int) {
 	statusText = lipgloss.NewStyle().Foreground(lipgloss.Color("#C1C6B2")).Background(colBar).Padding(0, 1)
 	statusOrg = lipgloss.NewStyle().Foreground(colText).Background(colHighlight).Padding(0, 1)
 	statusMethod = lipgloss.NewStyle().Foreground(colText).Background(colPurple).Padding(0, 1)
+	statusAlert = lipgloss.NewStyle().Foreground(colText).Background(colRed).Bold(true).Padding(0, 1)
 
 	// dialogs
 	dialogBox = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(colHighlight).Padding(1, 3)

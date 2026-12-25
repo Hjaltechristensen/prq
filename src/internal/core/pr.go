@@ -22,6 +22,8 @@ type PR struct {
 	Title          string     `json:"title"`
 	URL            string     `json:"url"`
 	HeadRefName    string     `json:"headRefName"`
+	HeadRefOid     string     `json:"headRefOid"`
+	BaseRefName    string     `json:"baseRefName"`
 	CreatedAt      string     `json:"createdAt"`
 	UpdatedAt      string     `json:"updatedAt"`
 	IsDraft        bool       `json:"isDraft"`
@@ -35,6 +37,8 @@ type PR struct {
 
 	Repo  string `json:"-"`
 	Queue string `json:"-"` // "IN QUEUE #1", "AUTO-MERGE" or ""
+	// MergeNow: the repo has no merge queue for this PR and it is ready, so it is merged directly.
+	MergeNow bool `json:"-"`
 }
 
 // Stats is the org-wide overview on the start page.

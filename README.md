@@ -45,7 +45,11 @@ See [SECURITY.md](SECURITY.md) for the details, including how to verify a downlo
   nothing outside a terminal, so check the exit code there). Releases before v0.2.1 have no provenance.
 - Text written by other people (PR titles, descriptions, check names) is stripped of terminal
   control codes before it is shown.
-- Every change (queue, approve, ready, re-run, Renovate, update) asks for confirmation first.
+- A PR is only merged directly when its repo has no merge queue for it and it is ready, and the
+  confirmation says **MERGE** and names the target branch. `A` turns on admin bypass, which merges past
+  branch protection and merge queues (needs admin rights); the bottom bar shows ADMIN BYPASS while it
+  is on, and it is always off when prq starts.
+- Every change (queue, merge, approve, ready, re-run, Renovate, update) asks for confirmation first.
   `prq --readonly` (or the environment variable `PRQ_READONLY=1`) switches all changes off, for
   browsing only; the bottom bar then shows READ-ONLY.
 
@@ -79,11 +83,11 @@ Move between pages with **Tab** / **Shift+Tab**, inside a page with **↑/↓**.
 |---------------|--------------|
 | Start         | Login/logout through `gh`, org picker, overview cards (open, passing, failing, pending, queued, Renovate). |
 | Repositories  | Select the repos to work on. |
-| Pull requests | Open PRs of the selected repos with check status, age and comments. Queue, approve, mark ready, re-run failed checks. `/` filters, `f` shows passing only, `t` sorts, `d` opens a detail panel. `S` sweeps: it approves and queues every Renovate PR in the selected repos that has green checks, is not a draft, has no conflict, no requested changes and is not queued yet (the confirmation lists them all first). Refreshes itself every 30 seconds. |
+| Pull requests | Open PRs of the selected repos with check status, age and comments. Queue (or merge a ready PR in a repo without a merge queue), approve, mark ready, re-run failed checks. `/` filters, `f` shows passing only, `t` sorts, `d` opens a detail panel. `S` sweeps: it approves and queues every Renovate PR in the selected repos that has green checks, is not a draft, has no conflict, no requested changes and is not queued yet (the confirmation lists them all first). Refreshes itself every 30 seconds. |
 | Renovate      | Reads each repo's *Dependency Dashboard* issue and lists updates Renovate is holding back (rate-limited, pending approval, scheduled, blocked), plus a *rebase* box for each open Renovate PR. Enter ticks the selected boxes: Renovate then creates the PRs or rebases them on its next run. |
 | Queue         | PRs that are in a merge queue or have auto-merge enabled. |
 
-Every change (queue, approve, ready, re-run, Renovate) asks for confirmation first, defaulting to *No*.
+Every change (queue, merge, approve, ready, re-run, Renovate) asks for confirmation first, defaulting to *No*.
 `T` cycles colour themes; `o` opens a PR in the browser, or copies its URL when there is none (`y` copies directly).
 
 ## Layout
