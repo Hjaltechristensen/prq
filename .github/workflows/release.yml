@@ -111,3 +111,32 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -am "prq ${TAG#v}"
           git push
+  winget:
+    # Opens a pull request in microsoft/winget-pkgs for the new version. Skipped for pre-releases
+    # such as v1.0.0-rc1. Needs the repository secret WINGET_TOKEN (a classic token with the
+    # public_repo scope) and the package must already exist in winget-pkgs.
+    needs: release
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: windows-latest
+    permissions: {}
+    steps:
+      - name: Submit to winget
+        shell: pwsh
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          $version = $env:TAG.TrimStart('v')
+          $base = "https://github.com/$env:REPO/releases/download/$env:TAG"
+          # Pinned to one version and verified by hash, like the actions above. To update it, pick a
+          # new release from github.com/microsoft/winget-create and replace both values.
+          $wc = "https://github.com/microsoft/winget-create/releases/download/v1.28.1.0/wingetcreate.exe"
+          $hash = "63D980BA79E97042395BD6EB5992C2DB9E01E9E7A8A22958A95C288F27310413"
+          Invoke-WebRequest $wc -OutFile wingetcreate.exe
+          if ((Get-FileHash wingetcreate.exe -Algorithm SHA256).Hash -ne $hash) { throw "wingetcreate.exe hash mismatch" }
+          ./wingetcreate.exe update Hjaltechristensen.prq `
+            --version $version `
+            --urls "$base/prq_windows_amd64.zip" "$base/prq_windows_arm64.zip" `
+            --token $env:WINGET_TOKEN `
+            --submit
