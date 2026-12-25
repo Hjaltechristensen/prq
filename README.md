@@ -90,6 +90,12 @@ Move between pages with **Tab** / **Shift+Tab**, inside a page with **↑/↓**.
 Every change (queue, merge, approve, ready, re-run, Renovate) asks for confirmation first, defaulting to *No*.
 `T` cycles colour themes; `o` opens a PR in the browser, or copies its URL when there is none (`y` copies directly).
 
+The terminal tab title shows the org or repo you are working on. On the Pull requests and Queue pages it
+starts with the check status: `✗2 ●1` (two failing, one running) or `✓` (all passing). It counts the
+selected PRs, or every PR in the selected repos when none are selected. Some terminals ignore titles set
+by programs: in VS Code set `terminal.integrated.tabs.title` to `${sequence}`, and in tmux use
+`set -g set-titles on`.
+
 ## Layout
 
     src/         the program (Go module `prq`), laid out as ports and adapters:

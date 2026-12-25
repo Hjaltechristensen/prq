@@ -234,6 +234,7 @@ type model struct {
 	help          bool
 	update        string // newer release tag, if one exists
 	farewell      string // printed after the program has closed (e.g. after uninstalling)
+	title         string // the terminal tab title last sent (title.go)
 	spin          spinner.Model
 
 	loggedIn bool
@@ -326,7 +327,7 @@ func newModel(cfg Config) model {
 	sp := spinner.New()
 	sp.Spinner = spinner.Dot
 	sp.Style = lipgloss.NewStyle().Foreground(colPink)
-	return model{be: cfg.Backend, version: cfg.Version, readOnly: cfg.ReadOnly, org: cfg.Org, orgArg: cfg.Org, spin: sp, loading: "Checking login…",
+	return model{be: cfg.Backend, version: cfg.Version, readOnly: cfg.ReadOnly, org: cfg.Org, orgArg: cfg.Org, spin: sp, loading: "Checking login…", title: appTitle,
 		prSel: map[string]bool{}, detail: map[string]*core.PRDetail{}, nextRefresh: time.Now().Add(refreshEvery)}
 }
 
@@ -461,7 +462,7 @@ func doAll(targets []core.PR, fn func(core.PR) (string, error)) tea.Cmd {
 }
 
 func (m model) Init() tea.Cmd {
-	return tea.Batch(m.spin.Tick, checkAuth(m.be), tickRefresh(), tickUpdateCheck())
+	return tea.Batch(tea.SetWindowTitle(m.title), m.spin.Tick, checkAuth(m.be), tickRefresh(), tickUpdateCheck())
 }
 
 // listHeight is the space left for list rows: tabs (3) + context line (1) + status bar (1).
@@ -799,7 +800,8 @@ func (m model) switchTab(d int) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+// handle is Update (title.go) without the tab title.
+func (m model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
