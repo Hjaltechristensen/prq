@@ -58,6 +58,15 @@ func isNewer(latest, current string) bool {
 	return false
 }
 
+// errHomebrew is returned when prq was installed by Homebrew, which must be the only thing that
+// updates or removes the files it manages.
+var errHomebrew = fmt.Errorf("prq is managed by Homebrew; use `brew upgrade prq` (or `brew uninstall prq`) instead")
+
+// managedByHomebrew reports whether the real path of the executable is inside a Homebrew Cellar.
+func managedByHomebrew(exe string) bool {
+	return strings.Contains(filepath.ToSlash(exe), "/Cellar/")
+}
+
 // selfUpdate downloads the release for this OS/CPU, checks it against checksums.txt and replaces the
 // running executable. The new version is used the next time the program starts.
 func selfUpdate(tag string) error {
@@ -70,6 +79,9 @@ func selfUpdate(tag string) error {
 	}
 	if exe, err = filepath.EvalSymlinks(exe); err != nil {
 		return err
+	}
+	if managedByHomebrew(exe) {
+		return errHomebrew
 	}
 
 	ext, bin := ".tar.gz", "prq"

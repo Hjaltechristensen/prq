@@ -23,6 +23,9 @@ func ownExecutable() (string, error) {
 // checkRemovable refuses anything that is not a program called prq / prq.exe, so a mistake can never
 // delete some other file.
 func checkRemovable(path string) error {
+	if managedByHomebrew(path) {
+		return errHomebrew
+	}
 	switch strings.ToLower(filepath.Base(path)) {
 	case "prq", "prq.exe":
 		return nil
