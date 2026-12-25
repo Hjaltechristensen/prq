@@ -13,6 +13,13 @@ file with everything built in, so no Go and no other dependencies are needed.
 
     curl -fsSL https://raw.githubusercontent.com/Hjaltechristensen/prq/main/install.sh | sh
 
+**Homebrew** (macOS and Linux; also installs `gh`):
+
+    brew install Hjaltechristensen/prq/prq
+
+Update and remove it with `brew upgrade prq` / `brew uninstall prq`. `prq update` and
+`prq uninstall` refuse to touch a Homebrew install and point you to `brew` instead.
+
 **Windows** (PowerShell):
 
     irm https://raw.githubusercontent.com/Hjaltechristensen/prq/main/install.ps1 | iex
