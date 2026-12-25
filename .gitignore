@@ -2,6 +2,9 @@
 /toolchain/
 /home/
 
+# Claude's private notes about how each feature works
+/claude/
+
 # Built binary
 /prq
 /src/prq

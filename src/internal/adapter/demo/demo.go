@@ -207,6 +207,11 @@ func (d *Backend) OpenPRs(org string, repos []string) (map[string][]core.PR, err
 		src := d.prs[org+"/"+repo]
 		cp := make([]core.PR, len(src))
 		copy(cp, src)
+		for i := range cp {
+			p := &cp[i]
+			p.MergeNow = !hasMergeQueue(org, repo) && p.Queue == "" && !p.IsDraft && p.Mergeable == "MERGEABLE" &&
+				p.ReviewDecision == "APPROVED" && core.CheckState(*p) == "pass"
+		}
 		res[repo] = cp
 	}
 	return res, nil
@@ -294,7 +299,7 @@ func (d *Backend) Queue(org, method string, pr core.PR) (string, error) {
 	case p.Queue != "":
 		return "already queued", nil
 	}
-	if org == "acme" && pr.Repo == "api-gateway" { // this demo repo has a merge queue
+	if hasMergeQueue(org, pr.Repo) {
 		n := 1
 		for _, q := range d.prs[org+"/"+pr.Repo] {
 			if strings.HasPrefix(q.Queue, "IN QUEUE") {
@@ -306,6 +311,31 @@ func (d *Backend) Queue(org, method string, pr core.PR) (string, error) {
 	}
 	p.Queue = "AUTO-MERGE"
 	return "auto-merge enabled (" + method + ")", nil
+}
+
+// hasMergeQueue: one demo repo has a merge queue.
+func hasMergeQueue(org, repo string) bool { return org == "acme" && repo == "api-gateway" }
+
+// Merge removes the PR from the open ones.
+func (d *Backend) Merge(org, method string, pr core.PR, admin bool) (string, error) {
+	d.wait()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	key := org + "/" + pr.Repo
+	for i, p := range d.prs[key] {
+		if p.Number != pr.Number {
+			continue
+		}
+		if p.Mergeable == "CONFLICTING" {
+			return "", errors.New("could not be merged: the branch has merge conflicts")
+		}
+		d.prs[key] = append(d.prs[key][:i:i], d.prs[key][i+1:]...)
+		if admin {
+			return "merged with admin bypass (" + method + ")", nil
+		}
+		return "merged (" + method + ")", nil
+	}
+	return "", errors.New("pull request not found")
 }
 
 func (d *Backend) Approve(org string, pr core.PR) (string, error) {

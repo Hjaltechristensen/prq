@@ -214,13 +214,18 @@ func (Backend) OpenInBrowser(org string, pr core.PR) error {
 }
 
 const queueQuery = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){` +
-	`pullRequests(states:OPEN,first:100){nodes{number isInMergeQueue ` +
+	`pullRequests(states:OPEN,first:100){nodes{number isInMergeQueue isMergeQueueEnabled mergeStateStatus ` +
 	`mergeQueueEntry{position state} autoMergeRequest{enabledAt}}}}}`
 
-// fetchQueueState returns {PR number: label} for PRs in the merge queue or with auto-merge enabled.
-// It is cosmetic, so any failure just yields an empty map instead of breaking the PR list.
-func fetchQueueState(org, repo string) map[int]string {
-	result := map[int]string{}
+type queueState struct {
+	label    string // "IN QUEUE #1", "AUTO-MERGE" or ""
+	mergeNow bool   // see core.PR.MergeNow
+}
+
+// fetchQueueState returns the merge state per PR number. Any failure just yields an empty map instead
+// of breaking the PR list; no PR is then offered for a direct merge.
+func fetchQueueState(org, repo string) map[int]queueState {
+	result := map[int]queueState{}
 	out, err := Run("api", "graphql", "-f", "owner="+org, "-f", "name="+repo, "-f", "query="+queueQuery)
 	if err != nil {
 		return result
@@ -230,9 +235,11 @@ func fetchQueueState(org, repo string) map[int]string {
 			Repository struct {
 				PullRequests struct {
 					Nodes []struct {
-						Number          int  `json:"number"`
-						IsInMergeQueue  bool `json:"isInMergeQueue"`
-						MergeQueueEntry *struct {
+						Number              int    `json:"number"`
+						IsInMergeQueue      bool   `json:"isInMergeQueue"`
+						IsMergeQueueEnabled bool   `json:"isMergeQueueEnabled"`
+						MergeStateStatus    string `json:"mergeStateStatus"`
+						MergeQueueEntry     *struct {
 							Position int `json:"position"`
 						} `json:"mergeQueueEntry"`
 						AutoMergeRequest *struct{} `json:"autoMergeRequest"`
@@ -245,21 +252,25 @@ func fetchQueueState(org, repo string) map[int]string {
 		return result
 	}
 	for _, n := range resp.Data.Repository.PullRequests.Nodes {
+		var s queueState
 		switch {
 		case n.IsInMergeQueue && n.MergeQueueEntry != nil:
-			result[n.Number] = fmt.Sprintf("IN QUEUE #%d", n.MergeQueueEntry.Position)
+			s.label = fmt.Sprintf("IN QUEUE #%d", n.MergeQueueEntry.Position)
 		case n.IsInMergeQueue:
-			result[n.Number] = "IN QUEUE"
+			s.label = "IN QUEUE"
 		case n.AutoMergeRequest != nil:
-			result[n.Number] = "AUTO-MERGE"
+			s.label = "AUTO-MERGE"
+		default: // CLEAN and HAS_HOOKS: every requirement is met and every check is green
+			s.mergeNow = !n.IsMergeQueueEnabled && (n.MergeStateStatus == "CLEAN" || n.MergeStateStatus == "HAS_HOOKS")
 		}
+		result[n.Number] = s
 	}
 	return result
 }
 
 func fetchPRsFor(org, repo string) ([]core.PR, error) {
 	out, err := Run("pr", "list", "-R", org+"/"+repo, "--state", "open", "--limit", "100", "--json",
-		"number,title,author,url,headRefName,comments,createdAt,updatedAt,isDraft,mergeable,reviewDecision,statusCheckRollup")
+		"number,title,author,url,headRefName,headRefOid,baseRefName,comments,createdAt,updatedAt,isDraft,mergeable,reviewDecision,statusCheckRollup")
 	if err != nil {
 		return nil, err
 	}
@@ -271,7 +282,8 @@ func fetchPRsFor(org, repo string) ([]core.PR, error) {
 	for i := range prs {
 		p := &prs[i]
 		p.Repo = repo
-		p.Queue = queued[p.Number]
+		p.Queue, p.MergeNow = queued[p.Number].label, queued[p.Number].mergeNow
+		p.BaseRefName = core.CleanLine(p.BaseRefName)
 		p.Title, p.Author.Login = core.CleanLine(p.Title), core.CleanLine(p.Author.Login)
 		p.URL, p.HeadRefName = core.CleanLine(p.URL), core.CleanLine(p.HeadRefName)
 	}
@@ -324,6 +336,21 @@ func enqueue(org string, pr core.PR) (string, error) {
 		return "", err
 	}
 	return fmt.Sprintf("added to merge queue (position %s)", strings.TrimSpace(out)), nil
+}
+
+// Merge merges the PR at once, but only if its head is still the commit that was shown to the user.
+func (Backend) Merge(org, method string, pr core.PR, admin bool) (string, error) {
+	args := []string{"pr", "merge", strconv.Itoa(pr.Number), "-R", org + "/" + pr.Repo, "--" + method,
+		"--match-head-commit", pr.HeadRefOid}
+	msg := "merged"
+	if admin {
+		args = append(args, "--admin")
+		msg = "merged with admin bypass"
+	}
+	if _, err := Run(args...); err != nil {
+		return "", err
+	}
+	return msg, nil
 }
 
 // Queue puts a PR on the queue: auto-merge first, then the merge queue. It never merges directly.

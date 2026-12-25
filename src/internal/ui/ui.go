@@ -220,6 +220,7 @@ type model struct {
 	be            core.Backend // the only way the UI reaches GitHub (or the demo data)
 	version       string
 	readOnly      bool // refuse every action that changes something on GitHub (queue, approve, ...)
+	adminBypass   bool // toggled with "A": Enter merges at once, past branch protection; never persisted
 	org           string
 	orgArg        string // org given on the command line (kept after logout)
 	orgs          []string
@@ -1068,6 +1069,21 @@ func (m model) onKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.confirmYes = false
 		m.screen = screenConfirm
 		return m, nil
+	case "A":
+		if m.screen == screenConfirm || m.screen == screenResults { // the pending action was built without it
+			return m, nil
+		}
+		if m.readOnly {
+			cmd := m.setToast("Read-only mode (PRQ_READONLY) – nothing can be merged")
+			return m, cmd
+		}
+		m.adminBypass = !m.adminBypass
+		text := "Admin bypass off"
+		if m.adminBypass {
+			text = "Admin bypass ON – Enter merges at once"
+		}
+		cmd := m.setToast(text)
+		return m, cmd
 	case "T": // next colour theme
 		applyTheme((themeIdx + 1) % len(themes))
 		m.spin.Style = lipgloss.NewStyle().Foreground(colPink)
@@ -1315,6 +1331,60 @@ func (m model) onFilterKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
+// mergesNow reports whether Enter merges the PR at once instead of queueing it.
+func (m model) mergesNow(p core.PR) bool {
+	if m.adminBypass {
+		return !p.IsDraft && p.Mergeable != "CONFLICTING"
+	}
+	return p.MergeNow
+}
+
+// queueAction queues the targets, or merges those that can only (or, with admin bypass, may) be merged
+// directly. A merge cannot be undone, so the dialog says which PRs are merged and into which branch.
+func (m model) queueAction(targets []core.PR) action {
+	be, org, method, admin := m.be, m.org, methods[m.method], m.adminBypass
+	direct := map[string]bool{} // decided now, so the run does exactly what the dialog says
+	for _, p := range targets {
+		if m.mergesNow(p) {
+			direct[prKey(p)] = true
+		}
+	}
+	a := action{back: screenPRs, mutates: true}
+	switch merges := len(direct); {
+	case merges == 0:
+		a.title = fmt.Sprintf("Add %d PR(s) to the queue (%s)?", len(targets), method)
+	case merges == len(targets):
+		a.title = fmt.Sprintf("MERGE %d PR(s) now (%s)?", merges, method)
+	default:
+		a.title = fmt.Sprintf("MERGE %d PR(s) now and queue %d (%s)?", merges, len(targets)-merges, method)
+	}
+	if len(direct) > 0 {
+		if admin {
+			a.title += "\nADMIN BYPASS: branch protection is skipped"
+		}
+		a.title += "\nA merge cannot be undone"
+	}
+	for _, p := range targets {
+		line := fmt.Sprintf("%s#%d  %s", p.Repo, p.Number, trunc(p.Title, 50))
+		if direct[prKey(p)] {
+			line = "MERGE " + line
+			if p.BaseRefName != "" {
+				line += "  → " + p.BaseRefName
+			}
+		}
+		a.lines = append(a.lines, line)
+	}
+	a.run = func() tea.Cmd {
+		return doAll(targets, func(p core.PR) (string, error) {
+			if direct[prKey(p)] {
+				return be.Merge(org, method, p, admin)
+			}
+			return be.Queue(org, method, p)
+		})
+	}
+	return a
+}
+
 // prAction prepares a change for the selected PRs (or the one under the cursor) and asks to confirm.
 func (m model) prAction(kind string) (tea.Model, tea.Cmd) {
 	if m.readOnly {
@@ -1324,7 +1394,7 @@ func (m model) prAction(kind string) (tea.Model, tea.Cmd) {
 	var targets []core.PR
 	for _, p := range m.targetPRs() {
 		switch {
-		case kind == "queue" && p.Queue != "": // already queued
+		case kind == "queue" && p.Queue != "" && !m.adminBypass: // already queued
 		case kind == "ready" && !p.IsDraft:
 		case kind == "rerun" && core.CheckState(p) != "fail":
 		default:
@@ -1341,15 +1411,15 @@ func (m model) prAction(kind string) (tea.Model, tea.Cmd) {
 		cmd := m.setToast(why)
 		return m, cmd
 	}
-	be, org, method := m.be, m.org, methods[m.method]
+	be, org := m.be, m.org
 	n := len(targets)
 	a := action{back: screenPRs, mutates: true}
 	switch kind {
 	case "queue":
-		a.title = fmt.Sprintf("Add %d PR(s) to the queue (%s)?", n, method)
-		a.run = func() tea.Cmd {
-			return doAll(targets, func(p core.PR) (string, error) { return be.Queue(org, method, p) })
-		}
+		m.act = m.queueAction(targets)
+		m.confirmYes = false
+		m.screen = screenConfirm
+		return m, nil
 	case "approve":
 		a.title = fmt.Sprintf("Approve %d PR(s)?", n)
 		a.run = func() tea.Cmd { return doAll(targets, func(p core.PR) (string, error) { return be.Approve(org, p) }) }
@@ -1675,12 +1745,23 @@ func (m model) tabs() string {
 
 func (m model) statusBar(label, text string) string {
 	key := statusKey.Render(label)
-	right := statusMethod.Render(methods[m.method])
-	if m.org != "" {
-		right = statusOrg.Render(m.org) + right
+	// Only what the current page uses is shown; the modes (demo, read-only, admin bypass) always are.
+	right := ""
+	switch m.screen {
+	case screenStart:
+		if m.update != "" {
+			right = statusKey.Render("↑ " + m.update + " · U")
+		}
+	case screenRepos, screenQueue, screenRenovate, screenPRs:
+		if m.org != "" {
+			right = statusOrg.Render(m.org)
+		}
+		if m.screen == screenPRs {
+			right += statusMethod.Render(methods[m.method])
+		}
 	}
-	if m.update != "" {
-		right = statusKey.Render("↑ "+m.update+" · U") + right
+	if m.adminBypass {
+		right = statusAlert.Render("ADMIN BYPASS") + right
 	}
 	if m.readOnly {
 		right = statusMethod.Render("READ-ONLY") + right
@@ -1835,7 +1916,8 @@ func (m model) helpView(h int) string {
 		{"Tab / Shift+Tab", "next / previous page"},
 		{"↑ / ↓", "move (←/→ changes value where shown)"},
 		{"Space / a", "select / select all"},
-		{"Enter", "confirm · queue the PRs on the PR page"},
+		{"Enter", "confirm · queue or merge PRs on the PR page"},
+		{"A", "admin bypass on/off: merge past protection"},
 		{"/", "filter PRs as you type (Enter keeps, Esc clears)"},
 		{"f", "only PRs with passing checks"},
 		{"t", "sort: updated, number, author, oldest"},
@@ -1917,13 +1999,13 @@ func (m model) View() string {
 		switch m.screen {
 		case screenStart:
 			content = m.startView(h)
-			label, hint = "START", "↑/↓ move · Enter select · Tab/Shift+Tab switch page · ? help · q quit"
+			label, hint = "START", "Enter select · Tab next page · ? help · q quit"
 		case screenRepos:
 			l := m.repoList
 			ctx = dim.Render(fmt.Sprintf("  %d/%d selected", len(l.sel), len(l.selectable())))
 			content = l.view(h, m.renderRepo)
 			label = "REPOS"
-			hint = "↑/↓ move · Space select · a all · Enter continue · Tab/Shift+Tab switch page · ? help · q quit"
+			hint = "Space select · a all · Enter continue · ? help"
 		case screenPRs:
 			l := m.prList
 			parts := []string{fmt.Sprintf("%d/%d selected", len(l.sel), len(l.selectable())), "sort: " + sortNames[m.sortMode]}
@@ -1952,7 +2034,7 @@ func (m model) View() string {
 				content = lipgloss.JoinHorizontal(lipgloss.Top, left, m.detailView(m.width-lw, h))
 			}
 			label = "PRS"
-			hint = "↑/↓ · Space · Enter queue · / filter · f passing · t sort · d detail · v approve · e ready · r rerun · S sweep · ? help"
+			hint = "Space select · Enter queue/merge · s method · / filter · ? help"
 			if m.filtering {
 				label, hint = "FILTER", "type to filter · ↑/↓ move · Enter keep · Esc clear"
 			}
@@ -1964,7 +2046,7 @@ func (m model) View() string {
 				ctx = dim.Render("  No Renovate updates are waiting – everything Renovate wants to do already has a PR")
 			}
 			label = "RENOVATE"
-			hint = "↑/↓ move · Space select · a all · Enter tick boxes (create PRs / rebase) · u reload · Tab/Shift+Tab switch page · ? help"
+			hint = "Space select · Enter create PRs / rebase · u reload · ? help"
 		case screenQueue:
 			l := m.queueList
 			ctx = dim.Render(fmt.Sprintf("  %d waiting to merge in the selected repos", len(l.selectable())))
@@ -1973,7 +2055,7 @@ func (m model) View() string {
 				content = m.emptyHint("Nothing is in the merge queue or waiting for auto-merge")
 			}
 			label = "QUEUE"
-			hint = "↑/↓ move · o open · y copy URL · Tab/Shift+Tab switch page · ? help · q quit"
+			hint = "o open · y copy URL · ? help · q quit"
 		case screenConfirm:
 			content = m.confirmView(h)
 			label, hint = "CONFIRM", "←/→ choose · Enter confirm · y yes · n/Esc no"

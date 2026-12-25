@@ -18,6 +18,8 @@ type Backend interface {
 
 	// Actions that change something. Each returns a short human-readable result.
 	Queue(org, method string, pr PR) (string, error)
+	// Merge merges at once. admin skips branch protection and merge queues (needs admin rights).
+	Merge(org, method string, pr PR, admin bool) (string, error)
 	Approve(org string, pr PR) (string, error)
 	MarkReady(org string, pr PR) (string, error)
 	RerunFailed(org string, pr PR) (string, error)

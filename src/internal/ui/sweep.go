@@ -31,15 +31,30 @@ func (m model) renovateSweep() (tea.Model, tea.Cmd) {
 				}
 				approved = "approved, "
 			}
-			msg, err := be.Queue(org, method, p)
+			var msg string
+			var err error
+			if p.MergeNow { // the sweep never uses admin bypass
+				msg, err = be.Merge(org, method, p, false)
+			} else {
+				msg, err = be.Queue(org, method, p)
+			}
 			if err != nil {
 				return "", fmt.Errorf("%sbut not queued: %w", approved, err)
 			}
 			return approved + msg, nil
 		})
 	}
+	merges := 0
 	for _, t := range targets {
-		a.lines = append(a.lines, fmt.Sprintf("%s#%d  %s", t.Repo, t.Number, trunc(t.Title, 50)))
+		line := fmt.Sprintf("%s#%d  %s", t.Repo, t.Number, trunc(t.Title, 50))
+		if t.MergeNow {
+			merges++
+			line = "MERGE " + line
+		}
+		a.lines = append(a.lines, line)
+	}
+	if merges > 0 {
+		a.title += fmt.Sprintf("\n%d are MERGED now, which cannot be undone", merges)
 	}
 	m.act = a
 	m.confirmYes = false // like every change: "No" until the user chooses otherwise
