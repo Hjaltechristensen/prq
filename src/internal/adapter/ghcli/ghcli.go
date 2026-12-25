@@ -57,18 +57,46 @@ func (Backend) CurrentUser() (string, error) {
 	return strings.TrimSpace(out), nil
 }
 
-// Orgs lists the organisations the user belongs to.
-func (Backend) Orgs() ([]string, error) {
+var (
+	selfOnce  sync.Once
+	selfLogin string
+)
+
+// isSelf reports whether the account is the logged-in user's personal account (not an organisation).
+func (b Backend) isSelf(account string) bool {
+	selfOnce.Do(func() { selfLogin, _ = b.CurrentUser() })
+	return selfLogin != "" && strings.EqualFold(selfLogin, account)
+}
+
+// ownerQualifier is the search qualifier for an account: user: for the personal account, org: otherwise.
+func (b Backend) ownerQualifier(account string) string {
+	if b.isSelf(account) {
+		return "user:" + account
+	}
+	return "org:" + account
+}
+
+// Orgs lists the accounts to pick from: the organisations the user belongs to, then the personal
+// account last (so the default stays the first organisation).
+func (b Backend) Orgs() ([]string, error) {
 	out, err := Run("api", "user/orgs", "--jq", ".[].login")
 	if err != nil {
 		return nil, err
 	}
-	return strings.Fields(out), nil
+	accounts := strings.Fields(out)
+	if me, err := b.CurrentUser(); err == nil && me != "" {
+		accounts = append(accounts, me)
+	}
+	return accounts, nil
 }
 
-// Repos lists the non-archived repos of an org, sorted by name.
-func (Backend) Repos(org string) ([]string, error) {
-	out, err := Run("api", "--paginate", fmt.Sprintf("orgs/%s/repos?per_page=100", org),
+// Repos lists the non-archived repos of an organisation or the personal account, sorted by name.
+func (b Backend) Repos(org string) ([]string, error) {
+	path := fmt.Sprintf("orgs/%s/repos?per_page=100", org)
+	if b.isSelf(org) {
+		path = "user/repos?per_page=100&affiliation=owner" // includes private repos, unlike users/<login>/repos
+	}
+	out, err := Run("api", "--paginate", path,
 		"--jq", `.[] | select(.archived | not) | .name`)
 	if err != nil {
 		return nil, err
@@ -84,8 +112,8 @@ const statsQuery = `query($q0:String!,$q1:String!,$q2:String!,$q3:String!,$q4:St
 	`e:search(query:$q4,type:ISSUE,first:1){issueCount} f:search(query:$q5,type:ISSUE,first:1){issueCount}}`
 
 // Stats counts the org's open PRs by state.
-func (Backend) Stats(org string) (core.Stats, error) {
-	base := "org:" + org + " is:pr is:open archived:false"
+func (b Backend) Stats(org string) (core.Stats, error) {
+	base := b.ownerQualifier(org) + " is:pr is:open archived:false"
 	out, err := Run("api", "graphql", "-f", "query="+statsQuery,
 		"-f", "q0="+base, "-f", "q1="+base+" status:success", "-f", "q2="+base+" status:failure",
 		"-f", "q3="+base+" status:pending", "-f", "q4="+base+" is:queued", "-f", "q5="+base+" author:app/renovate")
