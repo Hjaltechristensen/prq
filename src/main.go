@@ -209,6 +209,7 @@ type action struct {
 }
 
 type model struct {
+	be            Backend // the only way the UI reaches GitHub (or the demo data)
 	org           string
 	orgArg        string // org given on the command line (kept after logout)
 	orgs          []string
@@ -300,11 +301,11 @@ type (
 	updateTickMsg  struct{}
 )
 
-func newModel(org string) model {
+func newModel(org string, be Backend) model {
 	sp := spinner.New()
 	sp.Spinner = spinner.Dot
 	sp.Style = lipgloss.NewStyle().Foreground(colPink)
-	return model{org: org, orgArg: org, spin: sp, loading: "Checking login…",
+	return model{be: be, org: org, orgArg: org, spin: sp, loading: "Checking login…",
 		prSel: map[string]bool{}, detail: map[string]*prDetail{}}
 }
 
@@ -318,8 +319,8 @@ func tickRefresh() tea.Cmd {
 
 // checkUpdate looks for a newer release in the background. Failures (offline, no access) are silent,
 // and development builds and PRQ_NO_UPDATE_CHECK=1 skip it.
-func checkUpdate() tea.Cmd {
-	if version == "dev" || os.Getenv("PRQ_NO_UPDATE_CHECK") != "" {
+func checkUpdate(be Backend) tea.Cmd {
+	if be.Name() != "github" || version == "dev" || os.Getenv("PRQ_NO_UPDATE_CHECK") != "" {
 		return nil
 	}
 	return func() tea.Msg {
@@ -334,19 +335,19 @@ func runUpdate(tag string) tea.Cmd {
 	return func() tea.Msg { return updateDoneMsg{tag, selfUpdate(tag)} }
 }
 
-func loadStats(org string) tea.Cmd {
+func loadStats(be Backend, org string) tea.Cmd {
 	return func() tea.Msg {
-		s, _ := fetchStats(org) // cosmetic: on failure the cards just show zeros
+		s, _ := be.Stats(org) // cosmetic: on failure the cards just show zeros
 		return statsMsg{s}
 	}
 }
 
-func loadRenovate(org string, repos []string) tea.Cmd {
-	return func() tea.Msg { return rvMsg{fetchRenovate(org, repos)} }
+func loadRenovate(be Backend, org string, repos []string) tea.Cmd {
+	return func() tea.Msg { return rvMsg{be.RenovateDashboards(org, repos)} }
 }
 
-func loadDetail(org string, pr PR) tea.Cmd {
-	return func() tea.Msg { return detailMsg{prKey(pr), fetchDetail(org, pr)} }
+func loadDetail(be Backend, org string, pr PR) tea.Cmd {
+	return func() tea.Msg { return detailMsg{prKey(pr), be.Detail(org, pr)} }
 }
 
 func prKey(p PR) string { return fmt.Sprintf("%s#%d", p.Repo, p.Number) }
@@ -365,9 +366,9 @@ func copyText(text string) {
 }
 
 // openPR opens the PR in a browser, or copies the URL when the machine has no browser.
-func openPR(org string, pr PR) tea.Cmd {
+func openPR(be Backend, org string, pr PR) tea.Cmd {
 	return func() tea.Msg {
-		if err := openPRInBrowser(org, pr); err != nil {
+		if err := be.OpenInBrowser(org, pr); err != nil {
 			copyText(pr.URL)
 			return toastMsg{"No browser here – URL copied instead"}
 		}
@@ -375,9 +376,9 @@ func openPR(org string, pr PR) tea.Cmd {
 	}
 }
 
-func checkAuth() tea.Cmd {
+func checkAuth(be Backend) tea.Cmd {
 	return func() tea.Msg {
-		user, err := currentUser()
+		user, err := be.CurrentUser()
 		return authMsg{user, err}
 	}
 }
@@ -389,23 +390,23 @@ func runGh(args ...string) tea.Cmd {
 }
 
 // loadRepos resolves the org first if none was given on the command line.
-func loadRepos(org string) tea.Cmd {
+func loadRepos(be Backend, org string) tea.Cmd {
 	return func() tea.Msg {
-		orgs, _ := fetchOrgs() // only used for the org picker
+		orgs, _ := be.Orgs() // only used for the org picker
 		if org == "" {
 			if len(orgs) == 0 {
 				return reposMsg{err: errors.New("you are not a member of any org; pass the org as an argument")}
 			}
 			org = orgs[0]
 		}
-		repos, err := fetchRepos(org)
+		repos, err := be.Repos(org)
 		return reposMsg{org, orgs, repos, err}
 	}
 }
 
-func loadPRs(org string, repos []string, silent bool) tea.Cmd {
+func loadPRs(be Backend, org string, repos []string, silent bool) tea.Cmd {
 	return func() tea.Msg {
-		byRepo, err := fetchPRs(org, repos)
+		byRepo, err := be.OpenPRs(org, repos)
 		return prsMsg{byRepo, err, silent}
 	}
 }
@@ -427,7 +428,7 @@ func doAll(targets []PR, fn func(PR) (string, error)) tea.Cmd {
 }
 
 func (m model) Init() tea.Cmd {
-	return tea.Batch(m.spin.Tick, checkAuth(), tickRefresh(), tickUpdateCheck())
+	return tea.Batch(m.spin.Tick, checkAuth(m.be), tickRefresh(), tickUpdateCheck())
 }
 
 // listHeight is the space left for list rows: tabs (3) + context line (1) + status bar (1).
@@ -639,7 +640,7 @@ func (m *model) wantDetail() tea.Cmd {
 		return nil
 	}
 	m.detail[k] = nil
-	return loadDetail(m.org, *r.pr)
+	return loadDetail(m.be, m.org, *r.pr)
 }
 
 // applyPRs stores freshly fetched PRs. A background refresh keeps the selection and flashes PRs
@@ -691,7 +692,7 @@ func (m *model) startLoadPRs(dest screen) tea.Cmd {
 	m.prsFor = strings.Join(m.chosen, "\n")
 	m.screen = dest
 	m.loading = fmt.Sprintf("Fetching open PRs in %d repo(s)…", len(m.chosen))
-	return loadPRs(m.org, m.chosen, false)
+	return loadPRs(m.be, m.org, m.chosen, false)
 }
 
 func (m *model) startLoadRenovate() tea.Cmd {
@@ -699,7 +700,7 @@ func (m *model) startLoadRenovate() tea.Cmd {
 	m.rvFor = strings.Join(repos, "\n")
 	m.screen = screenRenovate
 	m.loading = fmt.Sprintf("Reading Renovate dashboards in %d repo(s)…", len(repos))
-	return loadRenovate(m.org, repos)
+	return loadRenovate(m.be, m.org, repos)
 }
 
 // reload refreshes the page an action was started from.
@@ -785,7 +786,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.loading = "Fetching repositories…"
-		return m, tea.Batch(loadRepos(m.org), checkUpdate())
+		return m, tea.Batch(loadRepos(m.be, m.org), checkUpdate(m.be))
 
 	case updateMsg:
 		m.update = msg.tag
@@ -794,7 +795,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case updateTickMsg: // keeps long-running sessions informed too
 		if m.loggedIn && m.update == "" {
-			return m, tea.Batch(tickUpdateCheck(), checkUpdate())
+			return m, tea.Batch(tickUpdateCheck(), checkUpdate(m.be))
 		}
 		return m, tickUpdateCheck()
 
@@ -821,7 +822,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case authDoneMsg:
 		m.loading = "Checking login…"
-		return m, checkAuth()
+		return m, checkAuth(m.be)
 
 	case reposMsg:
 		m.loading = ""
@@ -841,7 +842,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.prData, m.prSel, m.stats = nil, map[string]bool{}, nil
 		m.prList, m.queueList, m.rvList = list{}, list{}, list{}
 		m.fixLists()
-		return m, loadStats(m.org)
+		return m, loadStats(m.be, m.org)
 
 	case statsMsg:
 		m.stats = &msg.s
@@ -872,12 +873,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if n > 0 {
 				rows = append(rows, row{spacer: true})
 			}
-			note := fmt.Sprintf("nothing waiting · %d PR(s) already open", r.Open)
-			switch {
-			case r.IssueNo == 0:
+			note := "nothing waiting"
+			if w := r.waiting(); w > 0 {
+				note = fmt.Sprintf("%d waiting", w)
+			}
+			if r.Open > 0 {
+				note += fmt.Sprintf(" · %d open PR(s) can be rebased", r.Open)
+			}
+			if r.IssueNo == 0 {
 				note = "no Renovate dashboard"
-			case len(r.Items) > 0:
-				note = fmt.Sprintf("%d waiting · %d PR(s) already open", len(r.Items), r.Open)
 			}
 			rows = append(rows, row{header: m.org + "/" + r.Repo, note: note})
 			for i := range r.Items {
@@ -929,7 +933,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		onPRPage := m.screen == screenPRs || m.screen == screenQueue
 		if onPRPage && m.loading == "" && m.err == "" && !m.filtering && !m.refreshing && m.prsFor != "" {
 			m.refreshing = true
-			cmds = append(cmds, loadPRs(m.org, m.chosen, true))
+			cmds = append(cmds, loadPRs(m.be, m.org, m.chosen, true))
 		}
 		return m, tea.Batch(cmds...)
 
@@ -1041,6 +1045,9 @@ func (m model) startItems() []startItem {
 	if len(m.orgs) > 1 {
 		items = append(items, startItem{"org", "Organization  ◂ " + m.org + " ▸"})
 	}
+	if m.be.Name() != "github" { // demo: nothing to log out of, and the real program must not be removed
+		return items
+	}
 	return append(items, startItem{"logout", "Log out"}, uninstallItem)
 }
 
@@ -1080,7 +1087,7 @@ func (m model) switchOrg(d int) (tea.Model, tea.Cmd) {
 	}
 	m.org = m.orgs[((cur+d)%len(m.orgs)+len(m.orgs))%len(m.orgs)]
 	m.loading = "Fetching repositories…"
-	return m, loadRepos(m.org)
+	return m, loadRepos(m.be, m.org)
 }
 
 func (m model) onStartKey(key string) (tea.Model, tea.Cmd) {
@@ -1171,7 +1178,7 @@ func (m model) onPRsKey(key string) (tea.Model, tea.Cmd) {
 		m.showDetail = !m.showDetail
 	case "o":
 		if pr := m.cursorPR(); pr != nil {
-			return m, openPR(m.org, *pr)
+			return m, openPR(m.be, m.org, *pr)
 		}
 	case "y":
 		if pr := m.cursorPR(); pr != nil {
@@ -1189,6 +1196,8 @@ func (m model) onPRsKey(key string) (tea.Model, tea.Cmd) {
 		return m.prAction("ready")
 	case "r":
 		return m.prAction("rerun")
+	case "S":
+		return m.renovateSweep()
 	}
 	m.fixLists()
 	cmd := m.wantDetail()
@@ -1251,22 +1260,22 @@ func (m model) prAction(kind string) (tea.Model, tea.Cmd) {
 		cmd := m.setToast(why)
 		return m, cmd
 	}
-	org, method := m.org, methods[m.method]
+	be, org, method := m.be, m.org, methods[m.method]
 	n := len(targets)
 	a := action{back: screenPRs, mutates: true}
 	switch kind {
 	case "queue":
 		a.title = fmt.Sprintf("Add %d PR(s) to the queue (%s)?", n, method)
-		a.run = func() tea.Cmd { return doAll(targets, func(p PR) (string, error) { return queuePR(org, method, p) }) }
+		a.run = func() tea.Cmd { return doAll(targets, func(p PR) (string, error) { return be.Queue(org, method, p) }) }
 	case "approve":
 		a.title = fmt.Sprintf("Approve %d PR(s)?", n)
-		a.run = func() tea.Cmd { return doAll(targets, func(p PR) (string, error) { return approvePR(org, p) }) }
+		a.run = func() tea.Cmd { return doAll(targets, func(p PR) (string, error) { return be.Approve(org, p) }) }
 	case "ready":
 		a.title = fmt.Sprintf("Mark %d draft PR(s) ready for review?", n)
-		a.run = func() tea.Cmd { return doAll(targets, func(p PR) (string, error) { return readyPR(org, p) }) }
+		a.run = func() tea.Cmd { return doAll(targets, func(p PR) (string, error) { return be.MarkReady(org, p) }) }
 	case "rerun":
 		a.title = fmt.Sprintf("Re-run failed checks on %d PR(s)?", n)
-		a.run = func() tea.Cmd { return doAll(targets, func(p PR) (string, error) { return rerunFailed(org, p) }) }
+		a.run = func() tea.Cmd { return doAll(targets, func(p PR) (string, error) { return be.RerunFailed(org, p) }) }
 	}
 	for _, t := range targets {
 		a.lines = append(a.lines, fmt.Sprintf("%s#%d  %s", t.Repo, t.Number, trunc(t.Title, 50)))
@@ -1286,7 +1295,7 @@ func (m model) onQueueKey(key string) (tea.Model, tea.Cmd) {
 		l.move(-1)
 	case "o":
 		if pr := m.cursorPR(); pr != nil {
-			return m, openPR(m.org, *pr)
+			return m, openPR(m.be, m.org, *pr)
 		}
 	case "y":
 		if pr := m.cursorPR(); pr != nil {
@@ -1337,11 +1346,24 @@ func (m model) onRenovateKey(key string) (tea.Model, tea.Cmd) {
 			cmd := m.setToast("No Renovate updates waiting here")
 			return m, cmd
 		}
-		org := m.org
+		be, org := m.be, m.org
 		a := action{back: screenRenovate, mutates: true, run: func() tea.Cmd {
-			return func() tea.Msg { return resultsMsg{triggerRenovate(org, items)} }
+			return func() tea.Msg { return resultsMsg{be.TickRenovate(org, items)} }
 		}}
-		a.title = fmt.Sprintf("Tick %d Renovate box(es) so the PRs get created?", len(items))
+		rebases := 0
+		for _, it := range items {
+			if !it.waiting() {
+				rebases++
+			}
+		}
+		switch {
+		case rebases == len(items):
+			a.title = fmt.Sprintf("Ask Renovate to rebase %d PR box(es)?", len(items))
+		case rebases == 0:
+			a.title = fmt.Sprintf("Tick %d Renovate box(es) so the PRs get created?", len(items))
+		default:
+			a.title = fmt.Sprintf("Tick %d Renovate box(es) (create PRs or rebase)?", len(items))
+		}
 		for _, it := range items {
 			a.lines = append(a.lines, fmt.Sprintf("%s  %s", it.Repo, trunc(it.Title, 50)))
 		}
@@ -1450,7 +1472,7 @@ func (m model) renderQueueRow(r row, cursor, selected bool) string {
 	return renderSegs(segs, m.width, cursor, nil)
 }
 
-var rvSectionStyle = map[string]string{"rate-limited": "yellow", "approval": "pink", "blocked": "red"}
+var rvSectionStyle = map[string]string{"rate-limited": "yellow", "approval": "pink", "blocked": "red", "rebase": "dim"}
 
 // renderRenovate draws a waiting Renovate update.
 func (m model) renderRenovate(r row, cursor, selected bool) string {
@@ -1468,6 +1490,8 @@ func (m model) renderRenovate(r row, cursor, selected bool) string {
 		st = pinkBold
 	case "red":
 		st = red
+	case "dim":
+		st = dim
 	}
 	segs := []seg{cursorSeg(cursor), boxSeg(selected), {fmt.Sprintf("%-14s ", label), st}, {it.Title, plain}}
 	if it.PR > 0 {
@@ -1575,6 +1599,9 @@ func (m model) statusBar(label, text string) string {
 	}
 	if readOnly {
 		right = statusMethod.Render("READ-ONLY") + right
+	}
+	if m.be.Name() != "github" {
+		right = statusKey.Render("DEMO") + right
 	}
 	right += statusText.Render("prq " + version) // always visible, on every page
 	textW := max(0, m.width-lipgloss.Width(key)-lipgloss.Width(right))
@@ -1719,6 +1746,7 @@ func (m model) helpView(h int) string {
 		{"d", "detail panel (wide terminals)"},
 		{"s", "merge method: squash, merge, rebase"},
 		{"v / e / r", "approve · mark ready · re-run failed checks"},
+		{"S", "sweep: approve + queue all green Renovate PRs"},
 		{"o / y", "open in browser · copy URL"},
 		{"u", "reload (Renovate page)"},
 		{"T", "next colour theme"},
@@ -1824,7 +1852,7 @@ func (m model) View() string {
 				content = lipgloss.JoinHorizontal(lipgloss.Top, left, m.detailView(m.width-lw, h))
 			}
 			label = "PRS"
-			hint = "↑/↓ · Space · Enter queue · / filter · f passing · t sort · d detail · v approve · e ready · r rerun · ? help"
+			hint = "↑/↓ · Space · Enter queue · / filter · f passing · t sort · d detail · v approve · e ready · r rerun · S sweep · ? help"
 			if m.filtering {
 				label, hint = "FILTER", "type to filter · ↑/↓ move · Enter keep · Esc clear"
 			}
@@ -1836,7 +1864,7 @@ func (m model) View() string {
 				ctx = dim.Render("  No Renovate updates are waiting – everything Renovate wants to do already has a PR")
 			}
 			label = "RENOVATE"
-			hint = "↑/↓ move · Space select · a all · Enter create PRs · u reload · Tab/Shift+Tab switch page · ? help"
+			hint = "↑/↓ move · Space select · a all · Enter tick boxes (create PRs / rebase) · u reload · Tab/Shift+Tab switch page · ? help"
 		case screenQueue:
 			l := m.queueList
 			ctx = dim.Render(fmt.Sprintf("  %d waiting to merge in the selected repos", len(l.selectable())))
@@ -1869,13 +1897,14 @@ func (m model) View() string {
 // version is set at release time with -ldflags "-X main.version=v1.2.3".
 var version = "dev"
 
-const usage = `usage: prq [--readonly] [org]
+const usage = `usage: prq [--readonly] [--demo] [org]
        prq update               update to the newest version
        prq uninstall [--yes]    remove prq from this computer
        prq --version
 
 Queue PRs, approve, and trigger Renovate across a GitHub org. Needs the gh CLI.
 --readonly (or PRQ_READONLY=1) turns off every action that changes something on GitHub.
+--demo runs with made-up organisations and PRs: no GitHub, no login, nothing is changed anywhere.
 Press ? inside the program for all keys.`
 
 func fail(err error) {
@@ -1885,6 +1914,7 @@ func fail(err error) {
 
 func main() {
 	org := ""
+	var be Backend = ghBackend{}
 	args := os.Args[1:]
 	for i, a := range args {
 		switch a {
@@ -1896,6 +1926,8 @@ func main() {
 			return
 		case "--readonly", "-r":
 			readOnly = true
+		case "--demo":
+			be = newDemoBackend()
 		case "update":
 			tag, err := latestVersion()
 			switch {
@@ -1924,7 +1956,7 @@ func main() {
 			org = a
 		}
 	}
-	final, err := tea.NewProgram(newModel(org), tea.WithAltScreen()).Run()
+	final, err := tea.NewProgram(newModel(org, be), tea.WithAltScreen()).Run()
 	if err != nil {
 		fail(err)
 	}
