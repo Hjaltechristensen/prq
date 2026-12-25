@@ -47,7 +47,7 @@ jobs:
             stage="stage/$name"
             mkdir -p "$stage"
             (cd src && CGO_ENABLED=0 GOOS=$os GOARCH=$arch \
-              go build -trimpath -ldflags "-s -w -X main.version=${TAG}" -o "../$stage/$bin" .)
+              go build -trimpath -ldflags "-s -w -X main.version=${TAG}" -o "../$stage/$bin" ./cmd/prq)
             cp README.md LICENSE "$stage/"
             tar -C "$stage" -czf "dist/$name.tar.gz" .   # Linux, macOS, WSL and Git Bash
             if [ "$os" = windows ]; then

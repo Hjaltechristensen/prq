@@ -1,4 +1,7 @@
-package main
+// Package demo is a stand-in adapter behind the core.Backend port, used by `prq --demo`: fake
+// organisations, repos and PRs held in memory. It never starts gh and never touches the network, so it
+// is safe for screenshots, demos and tests.
+package demo
 
 import (
 	"errors"
@@ -6,32 +9,45 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"prq/internal/core"
 )
 
-// demoBackend is a stand-in adapter for `prq --demo`: fake organisations, repos and PRs held in memory.
-// It never starts gh and never touches the network, so it is safe for screenshots, demos and tests.
-// Actions really change the in-memory state (a queued PR shows as queued, an approved one as approved).
-type demoBackend struct {
+// Name is what Backend.Name returns for this adapter.
+const Name = "demo"
+
+// Backend holds the fake data. Actions really change the in-memory state (a queued PR shows as
+// queued, an approved one as approved).
+type Backend struct {
 	mu      sync.Mutex
-	latency time.Duration     // simulated network delay, so spinners and refreshes can be seen
-	prs     map[string][]PR   // "org/repo" -> PRs
-	boards  map[string]string // "org/repo" -> Dependency Dashboard issue body
+	latency time.Duration        // simulated network delay, so spinners and refreshes can be seen
+	prs     map[string][]core.PR // "org/repo" -> PRs
+	boards  map[string]string    // "org/repo" -> Dependency Dashboard issue body
 	nextPR  map[string]int
 }
 
-var _ Backend = (*demoBackend)(nil)
+var _ core.Backend = (*Backend)(nil)
 
 const demoUser = "demo-user"
 
-func newDemoBackend() *demoBackend {
-	d := &demoBackend{latency: 250 * time.Millisecond, nextPR: map[string]int{}}
+// New returns the demo data with a small simulated delay on every call.
+func New() *Backend {
+	d := &Backend{latency: 250 * time.Millisecond, nextPR: map[string]int{}}
 	d.seed()
 	return d
 }
 
-func (d *demoBackend) Name() string { return "demo" }
+// NewInstant is New without the delay, for tests.
+func NewInstant() *Backend {
+	d := &Backend{nextPR: map[string]int{}}
+	d.seed()
+	return d
+}
 
-func (d *demoBackend) wait() {
+// Name implements core.Backend.
+func (d *Backend) Name() string { return Name }
+
+func (d *Backend) wait() {
 	if d.latency > 0 {
 		time.Sleep(d.latency)
 	}
@@ -44,24 +60,26 @@ func demoURL(org, repo string, n int) string {
 
 func ago(d time.Duration) string { return time.Now().Add(-d).UTC().Format(time.RFC3339) }
 
-func runOK(name string) check {
-	return check{Typename: "CheckRun", Status: "COMPLETED", Conclusion: "SUCCESS", Name: name}
+func runOK(name string) core.Check {
+	return core.Check{Typename: "CheckRun", Status: "COMPLETED", Conclusion: "SUCCESS", Name: name}
 }
-func runFail(name string) check {
-	return check{Typename: "CheckRun", Status: "COMPLETED", Conclusion: "FAILURE", Name: name}
+func runFail(name string) core.Check {
+	return core.Check{Typename: "CheckRun", Status: "COMPLETED", Conclusion: "FAILURE", Name: name}
 }
-func runWait(name string) check {
-	return check{Typename: "CheckRun", Status: "IN_PROGRESS", Name: name}
+func runWait(name string) core.Check {
+	return core.Check{Typename: "CheckRun", Status: "IN_PROGRESS", Name: name}
 }
 
-func checksPass() []check { return []check{runOK("build"), runOK("test"), runOK("lint")} }
-func checksFail() []check { return []check{runOK("build"), runFail("test"), runOK("lint")} }
-func checksWait() []check { return []check{runOK("build"), runWait("test"), runWait("lint")} }
+func checksPass() []core.Check { return []core.Check{runOK("build"), runOK("test"), runOK("lint")} }
+func checksFail() []core.Check { return []core.Check{runOK("build"), runFail("test"), runOK("lint")} }
+func checksWait() []core.Check {
+	return []core.Check{runOK("build"), runWait("test"), runWait("lint")}
+}
 
-func (d *demoBackend) seed() {
+func (d *Backend) seed() {
 	const h = time.Hour
 	const day = 24 * time.Hour
-	add := func(org, repo string, pr PR) {
+	add := func(org, repo string, pr core.PR) {
 		key := org + "/" + repo
 		pr.Repo = repo
 		pr.URL = demoURL(org, repo, pr.Number)
@@ -76,19 +94,19 @@ func (d *demoBackend) seed() {
 			d.nextPR[key] = pr.Number + 1
 		}
 	}
-	reno := func(n int, title, branch string, created time.Duration, checks []check) PR {
-		p := PR{Number: n, Title: title, HeadRefName: branch, CreatedAt: ago(created), UpdatedAt: ago(created / 2),
+	reno := func(n int, title, branch string, created time.Duration, checks []core.Check) core.PR {
+		p := core.PR{Number: n, Title: title, HeadRefName: branch, CreatedAt: ago(created), UpdatedAt: ago(created / 2),
 			StatusCheckRollup: checks}
 		p.Author.Login = "app/renovate"
 		return p
 	}
-	human := func(n int, title, who string, created time.Duration, checks []check, comments int) PR {
-		p := PR{Number: n, Title: title, CreatedAt: ago(created), UpdatedAt: ago(created / 3),
+	human := func(n int, title, who string, created time.Duration, checks []core.Check, comments int) core.PR {
+		p := core.PR{Number: n, Title: title, CreatedAt: ago(created), UpdatedAt: ago(created / 3),
 			StatusCheckRollup: checks, Comments: make([]struct{}, comments)}
 		p.Author.Login = who
 		return p
 	}
-	d.prs = map[string][]PR{}
+	d.prs = map[string][]core.PR{}
 
 	// acme/api-gateway – has a merge queue
 	add("acme", "api-gateway", reno(101, "Update module golang.org/x/net to v0.44.0", "renovate/golang.org-x-net-0.x", 20*h, checksPass()))
@@ -165,11 +183,11 @@ func dashboard(sections ...[]string) string {
 	return b.String()
 }
 
-func (d *demoBackend) CurrentUser() (string, error) { d.wait(); return demoUser, nil }
+func (d *Backend) CurrentUser() (string, error) { d.wait(); return demoUser, nil }
 
-func (d *demoBackend) Orgs() ([]string, error) { d.wait(); return []string{"acme", "globex"}, nil }
+func (d *Backend) Orgs() ([]string, error) { d.wait(); return []string{"acme", "globex"}, nil }
 
-func (d *demoBackend) Repos(org string) ([]string, error) {
+func (d *Backend) Repos(org string) ([]string, error) {
 	d.wait()
 	switch org {
 	case "acme":
@@ -180,32 +198,32 @@ func (d *demoBackend) Repos(org string) ([]string, error) {
 	return nil, fmt.Errorf("demo: unknown organisation %q", org)
 }
 
-func (d *demoBackend) OpenPRs(org string, repos []string) (map[string][]PR, error) {
+func (d *Backend) OpenPRs(org string, repos []string) (map[string][]core.PR, error) {
 	d.wait()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	res := map[string][]PR{}
+	res := map[string][]core.PR{}
 	for _, repo := range repos {
 		src := d.prs[org+"/"+repo]
-		cp := make([]PR, len(src))
+		cp := make([]core.PR, len(src))
 		copy(cp, src)
 		res[repo] = cp
 	}
 	return res, nil
 }
 
-func (d *demoBackend) Stats(org string) (stats, error) {
+func (d *Backend) Stats(org string) (core.Stats, error) {
 	d.wait()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	var s stats
+	var s core.Stats
 	for key, list := range d.prs {
 		if !strings.HasPrefix(key, org+"/") {
 			continue
 		}
 		for _, p := range list {
 			s.Open++
-			switch checkState(p) {
+			switch core.CheckState(p) {
 			case "pass":
 				s.Green++
 			case "fail":
@@ -224,9 +242,9 @@ func (d *demoBackend) Stats(org string) (stats, error) {
 	return s, nil
 }
 
-func (d *demoBackend) Detail(org string, pr PR) prDetail {
+func (d *Backend) Detail(org string, pr core.PR) core.PRDetail {
 	d.wait()
-	det := prDetail{
+	det := core.PRDetail{
 		Body:              fmt.Sprintf("Demo data. This is the description of **%s**.\n\n- nothing here is real\n- no GitHub was contacted", pr.Title),
 		Additions:         10 + pr.Number%90,
 		Deletions:         pr.Number % 40,
@@ -253,7 +271,7 @@ func (d *demoBackend) Detail(org string, pr PR) prDetail {
 }
 
 // find returns a pointer to the stored PR; the caller must hold d.mu.
-func (d *demoBackend) find(org string, pr PR) *PR {
+func (d *Backend) find(org string, pr core.PR) *core.PR {
 	list := d.prs[org+"/"+pr.Repo]
 	for i := range list {
 		if list[i].Number == pr.Number {
@@ -263,7 +281,7 @@ func (d *demoBackend) find(org string, pr PR) *PR {
 	return nil
 }
 
-func (d *demoBackend) Queue(org, method string, pr PR) (string, error) {
+func (d *Backend) Queue(org, method string, pr core.PR) (string, error) {
 	d.wait()
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -290,7 +308,7 @@ func (d *demoBackend) Queue(org, method string, pr PR) (string, error) {
 	return "auto-merge enabled (" + method + ")", nil
 }
 
-func (d *demoBackend) Approve(org string, pr PR) (string, error) {
+func (d *Backend) Approve(org string, pr core.PR) (string, error) {
 	d.wait()
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -302,7 +320,7 @@ func (d *demoBackend) Approve(org string, pr PR) (string, error) {
 	return "approved", nil
 }
 
-func (d *demoBackend) MarkReady(org string, pr PR) (string, error) {
+func (d *Backend) MarkReady(org string, pr core.PR) (string, error) {
 	d.wait()
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -314,7 +332,7 @@ func (d *demoBackend) MarkReady(org string, pr PR) (string, error) {
 	return "marked as ready for review", nil
 }
 
-func (d *demoBackend) RerunFailed(org string, pr PR) (string, error) {
+func (d *Backend) RerunFailed(org string, pr core.PR) (string, error) {
 	d.wait()
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -326,24 +344,24 @@ func (d *demoBackend) RerunFailed(org string, pr PR) (string, error) {
 	return "failed checks started again", nil
 }
 
-func (d *demoBackend) OpenInBrowser(org string, pr PR) error { return nil }
+func (d *Backend) OpenInBrowser(org string, pr core.PR) error { return nil }
 
-func (d *demoBackend) RenovateDashboards(org string, repos []string) []rvRepo {
+func (d *Backend) RenovateDashboards(org string, repos []string) []core.RenovateRepo {
 	d.wait()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	res := make([]rvRepo, len(repos))
+	res := make([]core.RenovateRepo, len(repos))
 	for i, repo := range repos {
 		if body, ok := d.boards[org+"/"+repo]; ok {
-			res[i] = parseDashboard(repo, 1, body)
+			res[i] = core.ParseDashboard(repo, 1, body)
 		} else {
-			res[i] = rvRepo{Repo: repo}
+			res[i] = core.RenovateRepo{Repo: repo}
 		}
 	}
 	return res
 }
 
-func (d *demoBackend) TickRenovate(org string, items []rvItem) []string {
+func (d *Backend) TickRenovate(org string, items []core.RenovateItem) []string {
 	d.wait()
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -359,7 +377,7 @@ func (d *demoBackend) TickRenovate(org string, items []rvItem) []string {
 		if !strings.HasPrefix(it.Marker, "rebase-") { // unlimit/approve/unschedule: Renovate opens a PR
 			n := d.nextPR[key]
 			d.nextPR[key] = n + 1
-			p := PR{Number: n, Title: it.Title, URL: demoURL(org, it.Repo, n), Repo: it.Repo, Mergeable: "MERGEABLE",
+			p := core.PR{Number: n, Title: it.Title, URL: demoURL(org, it.Repo, n), Repo: it.Repo, Mergeable: "MERGEABLE",
 				HeadRefName: "renovate/new-" + fmt.Sprint(n), CreatedAt: ago(time.Minute), UpdatedAt: ago(time.Minute),
 				StatusCheckRollup: checksWait()}
 			p.Author.Login = "app/renovate"

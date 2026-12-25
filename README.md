@@ -95,7 +95,14 @@ Every change (queue, approve, ready, re-run, Renovate) asks for confirmation fir
 
 ## Layout
 
-    src/         the program
+    src/         the program (Go module `prq`), laid out as ports and adapters:
+      cmd/prq/             composition root: command line, picks the adapter, starts the UI
+      internal/core/       the middle: domain types, rules (checks, Renovate dashboard, sweep) and the
+                           `Backend` port. Imports nothing else from the program.
+      internal/adapter/ghcli/   Backend implementation on the GitHub CLI
+      internal/adapter/demo/    Backend implementation with fake data (`--demo`)
+      internal/ui/         terminal interface (Bubble Tea); only knows the `Backend` port
+      internal/selfmanage/ update and uninstall of prq itself
     env.sh       points Go at toolchain/ and home/ (only used when toolchain/ exists)
     toolchain/   optional self-contained Go toolchain (not in git)
     home/        Go caches for that toolchain (not in git)

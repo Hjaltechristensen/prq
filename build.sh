@@ -11,5 +11,5 @@ elif ! command -v go >/dev/null; then
   exit 1
 fi
 cd "$ROOT/src"
-go build -o "$ROOT/prq" .
+go build -o "$ROOT/prq" ./cmd/prq
 echo "Built $ROOT/prq"

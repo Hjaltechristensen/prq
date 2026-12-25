@@ -1,4 +1,4 @@
-package main
+package selfmanage
 
 import "testing"
 
@@ -14,8 +14,8 @@ func TestCheckRemovable(t *testing.T) {
 		"/opt/homebrew/Cellar/prq/0.2.2/bin/prq":              false,
 		"/home/linuxbrew/.linuxbrew/Cellar/prq/0.2.2/bin/prq": false,
 	} {
-		if got := checkRemovable(path) == nil; got != want {
-			t.Errorf("checkRemovable(%q) = %v, want %v", path, got, want)
+		if got := CheckRemovable(path) == nil; got != want {
+			t.Errorf("CheckRemovable(%q) = %v, want %v", path, got, want)
 		}
 	}
 }
