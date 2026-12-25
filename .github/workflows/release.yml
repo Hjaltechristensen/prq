@@ -71,6 +71,46 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: gh release create "$TAG" dist/* --title "$TAG" --generate-notes --verify-tag
 
+  # Updates the Homebrew formula in Hjaltechristensen/homebrew-prq to the version just released.
+  # Needs the repository secret HOMEBREW_TAP_TOKEN: a fine-grained token limited to that one
+  # repository with "Contents: read and write". Pre-releases (v1.2.3-rc1) are not published to brew.
+  homebrew:
+    needs: release
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Update formula
+        env:
+          TAG: ${{ github.ref_name }}
+          RELEASE_TOKEN: ${{ github.token }}
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "$TAP_TOKEN" ]; then
+            echo "::error::Secret HOMEBREW_TAP_TOKEN is not set, so the Homebrew formula was not updated"
+            exit 1
+          fi
+          work=$(mktemp -d)
+          GH_TOKEN=$RELEASE_TOKEN gh release download "$TAG" -p checksums.txt -D "$work" -R "$GITHUB_REPOSITORY"
+          export GH_TOKEN=$TAP_TOKEN
+          gh auth setup-git
+          gh repo clone Hjaltechristensen/homebrew-prq "$work/tap" -- --depth 1
+          packaging/render-formula.sh "$TAG" "$work/checksums.txt" > "$work/tap/Formula/prq.rb"
+          cd "$work/tap"
+          if git diff --quiet; then
+            echo "Formula already up to date"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "prq ${TAG#v}"
+          git push
   winget:
     # Opens a pull request in microsoft/winget-pkgs for the new version. Skipped for pre-releases
     # such as v1.0.0-rc1. Needs the repository secret WINGET_TOKEN (a classic token with the
