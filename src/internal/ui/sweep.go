@@ -8,20 +8,20 @@ import (
 	"prq/internal/core"
 )
 
-// renovateSweep asks to approve and queue every core.SweepTargets PR in the selected repos.
-func (m model) renovateSweep() (tea.Model, tea.Cmd) {
+// sweep asks to approve and queue every core.SweepTargets PR in the selected repos.
+func (m model) sweep() (tea.Model, tea.Cmd) {
 	if m.readOnly {
 		cmd := m.setToast("Read-only mode (PRQ_READONLY) – nothing was changed")
 		return m, cmd
 	}
 	targets := core.SweepTargets(m.prData, m.chosen)
 	if len(targets) == 0 {
-		cmd := m.setToast("No green Renovate PRs ready to queue")
+		cmd := m.setToast("No green bot PRs ready to queue")
 		return m, cmd
 	}
 	be, org, method := m.be, m.org, methods[m.method]
-	a := action{back: screenPRs, mutates: true}
-	a.title = fmt.Sprintf("Sweep: approve and queue %d green Renovate PR(s) (%s)?", len(targets), method)
+	a := action{back: m.screen, mutates: true}
+	a.title = fmt.Sprintf("Sweep: approve and queue %d green bot PR(s) (%s)?", len(targets), method)
 	a.run = func() tea.Cmd {
 		return doAll(targets, func(p core.PR) (string, error) {
 			approved := ""

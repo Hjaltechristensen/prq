@@ -139,6 +139,15 @@ func (d *Backend) seed() {
 	d.prs["acme/web-app"][2].Queue = "AUTO-MERGE"
 	add("acme", "web-app", human(143, "Remove unused feature flags", "li", 12*h, checksPass(), 0))
 
+	// globex/mobile-app uses Dependabot instead of Renovate
+	depend := func(n int, title, branch string, created time.Duration, checks []core.Check) core.PR {
+		p := reno(n, title, branch, created, checks)
+		p.Author.Login = "app/dependabot"
+		return p
+	}
+	add("globex", "mobile-app", depend(21, "Bump axios from 1.7.2 to 1.9.0", "dependabot/npm_and_yarn/axios-1.9.0", 2*day, checksPass()))
+	add("globex", "mobile-app", depend(22, "Bump jest from 29.7.0 to 30.0.0", "dependabot/npm_and_yarn/jest-30.0.0", 6*h, checksFail()))
+
 	// globex
 	add("globex", "infra", reno(12, "Update terraform aws to v6", "renovate/terraform-aws-6.x", 2*day, checksPass()))
 	add("globex", "infra", human(14, "Add staging VPC peering", "ola", 7*day, checksPass(), 3))
@@ -193,16 +202,17 @@ func (d *Backend) Repos(org string) ([]string, error) {
 	case "acme":
 		return []string{"api-gateway", "billing-service", "docs-site", "web-app"}, nil
 	case "globex":
-		return []string{"infra", "website"}, nil
+		return []string{"infra", "mobile-app", "website"}, nil
 	}
 	return nil, fmt.Errorf("demo: unknown organisation %q", org)
 }
 
-func (d *Backend) OpenPRs(org string, repos []string) (map[string][]core.PR, error) {
+func (d *Backend) OpenPRs(org string, repos []string) (map[string][]core.PR, core.Tools, error) {
 	d.wait()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	res := map[string][]core.PR{}
+	var tools core.Tools
 	for _, repo := range repos {
 		src := d.prs[org+"/"+repo]
 		cp := make([]core.PR, len(src))
@@ -213,8 +223,22 @@ func (d *Backend) OpenPRs(org string, repos []string) (map[string][]core.PR, err
 				p.ReviewDecision == "APPROVED" && core.CheckState(*p) == "pass"
 		}
 		res[repo] = cp
+		_, board := d.boards[org+"/"+repo]
+		tools = tools.Merge(core.Tools{Renovate: board, MergeQueue: hasMergeQueue(org, repo)})
 	}
-	return res, nil
+	return res, tools, nil
+}
+
+func (d *Backend) RebaseDependabot(org string, pr core.PR) (string, error) {
+	d.wait()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	p := d.find(org, pr)
+	if p == nil {
+		return "", errors.New("pull request not found")
+	}
+	p.StatusCheckRollup = checksWait()
+	return "asked Dependabot to rebase", nil
 }
 
 func (d *Backend) Stats(org string) (core.Stats, error) {
@@ -239,8 +263,11 @@ func (d *Backend) Stats(org string) (core.Stats, error) {
 			if p.Queue != "" {
 				s.Queued++
 			}
-			if strings.Contains(p.Author.Login, "renovate") {
+			if core.IsRenovate(p.Author.Login) {
 				s.Renovate++
+			}
+			if core.IsDependabot(p.Author.Login) {
+				s.Dependabot++
 			}
 		}
 	}

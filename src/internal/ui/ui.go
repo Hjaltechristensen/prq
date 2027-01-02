@@ -185,12 +185,16 @@ const (
 	screenPRs
 	screenRenovate
 	screenQueue
+	screenDependabot
 	screenConfirm
 	screenResults
 )
 
-// pages reachable with Tab / Shift+Tab, in order.
-var pages = []screen{screenStart, screenRepos, screenPRs, screenQueue, screenRenovate}
+// pages reachable with Tab / Shift+Tab, in order. Some are only there when the repos use them.
+var pages = []screen{screenStart, screenRepos, screenPRs, screenQueue, screenDependabot, screenRenovate}
+
+var pageNames = map[screen]string{screenStart: "Start", screenRepos: "Repositories", screenPRs: "Pull requests",
+	screenQueue: "Queue", screenDependabot: "Dependabot", screenRenovate: "Renovate"}
 
 const (
 	refreshEvery     = 30 * time.Second
@@ -252,6 +256,8 @@ type model struct {
 	repoList      list
 	chosen        []string
 	prsFor        string // key of the repo selection the PR list was loaded for
+	tools         core.Tools
+	depList       list // Dependabot page
 
 	// pull requests
 	prData      map[string][]core.PR
@@ -298,6 +304,7 @@ type (
 	orgSettledMsg struct{ seq int } // the account picker has been still for orgSwitchDelay
 	prsMsg        struct {
 		byRepo map[string][]core.PR
+		tools  core.Tools
 		err    error
 		silent bool // background refresh
 	}
@@ -440,8 +447,8 @@ func loadRepos(be core.Backend, org string) tea.Cmd {
 
 func loadPRs(be core.Backend, org string, repos []string, silent bool) tea.Cmd {
 	return func() tea.Msg {
-		byRepo, err := be.OpenPRs(org, repos)
-		return prsMsg{byRepo, err, silent}
+		byRepo, tools, err := be.OpenPRs(org, repos)
+		return prsMsg{byRepo, tools, err, silent}
 	}
 }
 
@@ -477,6 +484,7 @@ func (m *model) fixLists() {
 	m.repoList.fix(m.listHeight())
 	m.prList.fix(m.listHeight())
 	m.queueList.fix(m.listHeight())
+	m.depList.fix(m.listHeight())
 	m.rvList.fix(m.listHeight())
 }
 
@@ -587,7 +595,55 @@ func (m *model) rebuildPRs(prune bool) {
 		}
 	}
 	m.syncSel()
+	m.rebuildDependabot()
 	m.fixLists()
+}
+
+// rebuildDependabot recreates the Dependabot list from prData, keeping cursor and selection. The
+// filters of the PR page do not apply here.
+func (m *model) rebuildDependabot() {
+	old := m.depList
+	selected, curKey := map[string]bool{}, ""
+	for i, r := range old.rows {
+		if r.pr != nil && old.sel[i] {
+			selected[prKey(*r.pr)] = true
+		}
+	}
+	if r := old.current(); r != nil && r.pr != nil {
+		curKey = prKey(*r.pr)
+	}
+	var rows []row
+	for _, repo := range m.chosen {
+		var prs []core.PR
+		for _, p := range m.prData[repo] {
+			if core.IsDependabot(p.Author.Login) {
+				prs = append(prs, p)
+			}
+		}
+		if len(prs) == 0 {
+			continue
+		}
+		if len(rows) > 0 {
+			rows = append(rows, row{spacer: true})
+		}
+		rows = append(rows, row{header: m.org + "/" + repo, note: fmt.Sprintf("%d open PR(s)", len(prs))})
+		for i := range prs {
+			rows = append(rows, row{pr: &prs[i]})
+		}
+	}
+	m.depList = newList(rows)
+	m.depList.top = old.top
+	for i, r := range rows {
+		if r.pr == nil {
+			continue
+		}
+		if selected[prKey(*r.pr)] {
+			m.depList.sel[i] = true
+		}
+		if prKey(*r.pr) == curKey {
+			m.depList.cur = i
+		}
+	}
 }
 
 // syncSel copies prSel into the list's index-based selection.
@@ -651,8 +707,11 @@ func (m model) targetPRs() []core.PR {
 // cursorPR is the PR under the cursor on the PR or queue page.
 func (m model) cursorPR() *core.PR {
 	l := m.prList
-	if m.screen == screenQueue {
+	switch m.screen {
+	case screenQueue:
 		l = m.queueList
+	case screenDependabot:
+		l = m.depList
 	}
 	if r := l.current(); r != nil {
 		return r.pr
@@ -703,6 +762,7 @@ func (m *model) applyPRs(byRepo map[string][]core.PR, silent bool) tea.Cmd {
 		m.prSel = map[string]bool{}
 		m.detail = map[string]*core.PRDetail{}
 		m.flash = nil
+		m.depList = list{}
 	}
 	m.prData = byRepo
 	m.lastRefresh = time.Now()
@@ -723,6 +783,9 @@ func (m model) selectedRepos() []string {
 // startLoadPRs fetches the PRs of the selected repos and then shows page dest.
 func (m *model) startLoadPRs(dest screen) tea.Cmd {
 	m.chosen = m.selectedRepos()
+	if key := strings.Join(m.chosen, "\n"); key != m.prsFor {
+		m.tools = core.Tools{}
+	}
 	m.prsFor = strings.Join(m.chosen, "\n")
 	m.screen = dest
 	m.loading = fmt.Sprintf("Fetching open PRs in %d repo(s)…", len(m.chosen))
@@ -745,6 +808,46 @@ func (m *model) reload() tea.Cmd {
 	return m.startLoadPRs(m.act.back)
 }
 
+// activeScreen is the page the user is on; dialogs belong to the page that opened them.
+func (m model) activeScreen() screen {
+	if m.screen == screenConfirm || m.screen == screenResults {
+		return m.act.back
+	}
+	return m.screen
+}
+
+// pageVisible reports whether the page has a tab. Queue, Dependabot and Renovate only have one when
+// the selected repos use them, which is known once their PRs are loaded. The page the user is on
+// always keeps its tab.
+func (m model) pageVisible(s screen) bool {
+	if s == screenStart || s == screenRepos || s == screenPRs || s == m.activeScreen() {
+		return true
+	}
+	if m.prsFor == "" || m.prsFor != strings.Join(m.selectedRepos(), "\n") {
+		return false
+	}
+	switch s {
+	case screenQueue: // a merge queue, or something waiting for auto-merge
+		return m.tools.MergeQueue || slicesAnyQueued(m.prData)
+	case screenDependabot:
+		return m.tools.Dependabot
+	case screenRenovate:
+		return m.tools.Renovate
+	}
+	return false
+}
+
+func slicesAnyQueued(byRepo map[string][]core.PR) bool {
+	for _, prs := range byRepo {
+		for _, p := range prs {
+			if p.Queue != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // switchTab moves to the next (d=1) or previous (d=-1) page, skipping pages that are unavailable.
 func (m model) switchTab(d int) (tea.Model, tea.Cmd) {
 	if d > 0 && m.screen == screenStart && m.loggedIn && m.reposFor != m.org {
@@ -765,6 +868,9 @@ func (m model) switchTab(d int) (tea.Model, tea.Cmd) {
 	}
 	for step := 1; step <= len(pages); step++ {
 		target := pages[((cur+d*step)%len(pages)+len(pages))%len(pages)]
+		if !m.pageVisible(target) {
+			continue
+		}
 		switch target {
 		case screenStart:
 			m.screen = screenStart
@@ -775,7 +881,7 @@ func (m model) switchTab(d int) (tea.Model, tea.Cmd) {
 			}
 			m.screen = screenRepos
 			return m, nil
-		case screenPRs, screenRenovate, screenQueue:
+		case screenPRs, screenRenovate, screenQueue, screenDependabot:
 			if !m.loggedIn || len(m.repos) == 0 {
 				continue
 			}
@@ -828,6 +934,7 @@ func (m model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.repos, m.chosen, m.prsFor, m.rvFor, m.reposFor, m.reposInFlight, m.statsOrg, m.wantRepos = nil, nil, "", "", "", "", "", false
 			m.repoList, m.prList, m.queueList, m.rvList = list{}, list{}, list{}, list{}
 			m.prData, m.prSel, m.stats = nil, map[string]bool{}, nil
+			m.tools, m.depList = core.Tools{}, list{}
 			return m, nil
 		}
 		m.loading = "Fetching repositories…"
@@ -895,6 +1002,7 @@ func (m model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.prsFor, m.rvFor, m.chosen = "", "", nil
 		m.prData, m.prSel = nil, map[string]bool{}
 		m.prList, m.queueList, m.rvList = list{}, list{}, list{}
+		m.tools, m.depList = core.Tools{}, list{}
 		m.fixLists()
 		var cmds []tea.Cmd
 		if m.statsOrg != m.org { // not already fetched by switchOrg
@@ -928,6 +1036,7 @@ func (m model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if msg.err != nil || m.prsFor == "" { // a failed background refresh is not worth an error box
 				return m, nil
 			}
+			m.tools = msg.tools.WithPRs(msg.byRepo)
 			cmd := m.applyPRs(msg.byRepo, true)
 			return m, cmd
 		}
@@ -937,6 +1046,7 @@ func (m model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.err = "Failed to fetch PRs: " + msg.err.Error()
 			return m, nil
 		}
+		m.tools = msg.tools.WithPRs(msg.byRepo)
 		cmd := m.applyPRs(msg.byRepo, false)
 		return m, cmd
 
@@ -1005,7 +1115,7 @@ func (m model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case refreshTickMsg:
 		cmds := []tea.Cmd{tickRefresh()}
 		m.nextRefresh = time.Now().Add(refreshEvery)
-		onPRPage := m.screen == screenPRs || m.screen == screenQueue
+		onPRPage := m.screen == screenPRs || m.screen == screenQueue || m.screen == screenDependabot
 		if onPRPage && m.loading == "" && m.err == "" && !m.filtering && !m.refreshing && m.prsFor != "" {
 			m.refreshing = true
 			cmds = append(cmds, loadPRs(m.be, m.org, m.chosen, true))
@@ -1032,7 +1142,7 @@ func (m model) onKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.err != "" { // any key dismisses an error
 		m.err = ""
 		switch m.screen {
-		case screenPRs, screenRenovate, screenQueue, screenConfirm, screenResults:
+		case screenPRs, screenRenovate, screenQueue, screenDependabot, screenConfirm, screenResults:
 			m.screen = screenRepos
 			if len(m.repos) == 0 {
 				m.screen = screenStart
@@ -1114,6 +1224,8 @@ func (m model) onKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.onRenovateKey(key)
 	case screenQueue:
 		return m.onQueueKey(key)
+	case screenDependabot:
+		return m.onDependabotKey(key)
 	case screenConfirm:
 		return m.onConfirmKey(key)
 	case screenResults:
@@ -1185,6 +1297,7 @@ func (m model) switchOrg(d int) (tea.Model, tea.Cmd) {
 	m.repos, m.chosen, m.prsFor, m.rvFor, m.reposFor = nil, nil, "", "", ""
 	m.repoList, m.prList, m.queueList, m.rvList = list{}, list{}, list{}, list{}
 	m.prData, m.prSel, m.stats = nil, map[string]bool{}, nil
+	m.tools, m.depList = core.Tools{}, list{}
 	settle := tea.Tick(orgSwitchDelay, func(time.Time) tea.Msg { return orgSettledMsg{seq} })
 	return m, tea.Batch(loadStats(m.be, m.org), settle)
 }
@@ -1296,7 +1409,7 @@ func (m model) onPRsKey(key string) (tea.Model, tea.Cmd) {
 	case "r":
 		return m.prAction("rerun")
 	case "S":
-		return m.renovateSweep()
+		return m.sweep()
 	}
 	m.fixLists()
 	cmd := m.wantDetail()
@@ -1464,6 +1577,76 @@ func (m model) onQueueKey(key string) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	}
 	m.fixLists()
+	return m, nil
+}
+
+func (m model) onDependabotKey(key string) (tea.Model, tea.Cmd) {
+	l := &m.depList
+	switch key {
+	case "down":
+		l.move(1)
+	case "up":
+		l.move(-1)
+	case " ":
+		l.toggle()
+	case "a":
+		l.toggleAll()
+	case "s":
+		m.method = (m.method + 1) % len(methods)
+	case "S":
+		return m.sweep()
+	case "o":
+		if pr := m.cursorPR(); pr != nil {
+			return m, openPR(m.be, m.org, *pr)
+		}
+	case "y":
+		if pr := m.cursorPR(); pr != nil {
+			copyText(pr.URL)
+			cmd := m.setToast("Copied " + pr.URL)
+			return m, cmd
+		}
+	case "q":
+		return m, tea.Quit
+	case "enter":
+		return m.dependabotRebase()
+	}
+	m.fixLists()
+	return m, nil
+}
+
+// dependabotRebase asks to have the selected PRs (or the one under the cursor) rebased.
+func (m model) dependabotRebase() (tea.Model, tea.Cmd) {
+	if m.readOnly {
+		cmd := m.setToast("Read-only mode (PRQ_READONLY) – nothing was changed")
+		return m, cmd
+	}
+	var targets []core.PR
+	for i, r := range m.depList.rows {
+		if r.pr != nil && m.depList.sel[i] {
+			targets = append(targets, *r.pr)
+		}
+	}
+	if len(targets) == 0 {
+		if pr := m.cursorPR(); pr != nil {
+			targets = append(targets, *pr)
+		}
+	}
+	if len(targets) == 0 {
+		cmd := m.setToast("No Dependabot PRs here")
+		return m, cmd
+	}
+	be, org := m.be, m.org
+	a := action{back: screenDependabot, mutates: true}
+	a.title = fmt.Sprintf("Ask Dependabot to rebase %d PR(s)?", len(targets))
+	a.run = func() tea.Cmd {
+		return doAll(targets, func(p core.PR) (string, error) { return be.RebaseDependabot(org, p) })
+	}
+	for _, t := range targets {
+		a.lines = append(a.lines, fmt.Sprintf("%s#%d  %s", t.Repo, t.Number, trunc(t.Title, 50)))
+	}
+	m.act = a
+	m.confirmYes = false
+	m.screen = screenConfirm
 	return m, nil
 }
 
@@ -1710,39 +1893,32 @@ func (m model) renderPR(r row, cursor, selected bool) string {
 	return renderSegs(segs, m.listWidth(), cursor, override)
 }
 
-func (m model) activeTabIndex() int {
-	s := m.screen
-	if s == screenConfirm || s == screenResults {
-		s = m.act.back // dialogs belong to the page that opened them
-	}
-	switch s {
-	case screenStart:
-		return 0
-	case screenRepos:
-		return 1
-	case screenQueue:
-		return 3
-	case screenRenovate: // Renovate is its own thing, so it sits furthest to the right
-		return 4
-	}
-	return 2 // PRs, and the confirm/result dialogs of PR actions
-}
-
 func (m model) tabs() string {
-	names := []string{"Start", "Repositories", "Pull requests", "Queue", "Renovate"}
-	rendered := make([]string, len(names))
-	for i, n := range names {
-		if i == m.activeTabIndex() {
-			rendered[i] = activeTab.Render(n)
+	var left, right []string
+	for _, s := range pages {
+		if !m.pageVisible(s) {
+			continue
+		}
+		tab := inactiveTab.Render(pageNames[s])
+		if s == m.activeScreen() {
+			tab = activeTab.Render(pageNames[s])
+		}
+		// The dependency bots are their own thing, so they sit at the far right.
+		if s == screenDependabot || s == screenRenovate {
+			right = append(right, tab)
 		} else {
-			rendered[i] = inactiveTab.Render(n)
+			left = append(left, tab)
 		}
 	}
-	// Renovate is its own thing, so it sits alone at the far right; the gap line fills the space between.
-	left := lipgloss.JoinHorizontal(lipgloss.Bottom, rendered[:len(rendered)-1]...)
-	right := rendered[len(rendered)-1]
-	gap := tabGap.Render(strings.Repeat(" ", max(0, m.width-lipgloss.Width(left)-lipgloss.Width(right)-2)))
-	return lipgloss.JoinHorizontal(lipgloss.Bottom, left, gap, right)
+	l := lipgloss.JoinHorizontal(lipgloss.Bottom, left...)
+	r, rw := "", 0
+	if len(right) > 0 {
+		r = lipgloss.JoinHorizontal(lipgloss.Bottom, right...)
+		rw = lipgloss.Width(r)
+	}
+	// the gap line fills the space between
+	gap := tabGap.Render(strings.Repeat(" ", max(0, m.width-lipgloss.Width(l)-rw-2)))
+	return lipgloss.JoinHorizontal(lipgloss.Bottom, l, gap, r)
 }
 
 func (m model) statusBar(label, text string) string {
@@ -1754,11 +1930,11 @@ func (m model) statusBar(label, text string) string {
 		if m.update != "" {
 			right = statusKey.Render("↑ " + m.update + " · U")
 		}
-	case screenRepos, screenQueue, screenRenovate, screenPRs:
+	case screenRepos, screenQueue, screenRenovate, screenPRs, screenDependabot:
 		if m.org != "" {
 			right = statusOrg.Render(m.org)
 		}
-		if m.screen == screenPRs {
+		if m.screen == screenPRs || m.screen == screenDependabot { // the sweep uses the merge method
 			right += statusMethod.Render(methods[m.method])
 		}
 	}
@@ -1794,7 +1970,8 @@ func (m model) statCards() string {
 		s = *m.stats
 	}
 	cards := []card{{s.Open, "open PRs", bold}, {s.Green, "passing", green}, {s.Failing, "failing", red},
-		{s.Pending, "pending", yellow}, {s.Queued, "in queue", pinkBold}, {s.Renovate, "renovate", bold}}
+		{s.Pending, "pending", yellow}, {s.Queued, "in queue", pinkBold},
+		{s.Renovate + s.Dependabot, "bot PRs", bold}} // one card, so the row never changes size
 	if m.width < 80 { // narrow terminal: keep the essentials
 		cards = []card{cards[0], cards[1], cards[2], cards[4]}
 	}
@@ -1926,7 +2103,7 @@ func (m model) helpView(h int) string {
 		{"d", "detail panel (wide terminals)"},
 		{"s", "merge method: squash, merge, rebase"},
 		{"v / e / r", "approve · mark ready · re-run failed checks"},
-		{"S", "sweep: approve + queue all green Renovate PRs"},
+		{"S", "sweep: approve + queue all green bot PRs"},
 		{"o / y", "open in browser · copy URL"},
 		{"u", "reload (Renovate page)"},
 		{"T", "next colour theme"},
@@ -2049,6 +2226,15 @@ func (m model) View() string {
 			}
 			label = "RENOVATE"
 			hint = "Space select · Enter create PRs / rebase · u reload · ? help"
+		case screenDependabot:
+			l := m.depList
+			ctx = dim.Render(fmt.Sprintf("  %d/%d selected", len(l.sel), len(l.selectable())))
+			content = l.view(h, m.renderPR)
+			if len(l.selectable()) == 0 {
+				content = m.emptyHint("Dependabot has no open PRs in the selected repos")
+			}
+			label = "DEPENDABOT"
+			hint = "Space select · Enter rebase · S sweep · s method · ? help"
 		case screenQueue:
 			l := m.queueList
 			ctx = dim.Render(fmt.Sprintf("  %d waiting to merge in the selected repos", len(l.selectable())))

@@ -106,17 +106,19 @@ func (b Backend) Repos(org string) ([]string, error) {
 	return repos, nil
 }
 
-const statsQuery = `query($q0:String!,$q1:String!,$q2:String!,$q3:String!,$q4:String!,$q5:String!){` +
+const statsQuery = `query($q0:String!,$q1:String!,$q2:String!,$q3:String!,$q4:String!,$q5:String!,$q6:String!){` +
 	`a:search(query:$q0,type:ISSUE,first:1){issueCount} b:search(query:$q1,type:ISSUE,first:1){issueCount} ` +
 	`c:search(query:$q2,type:ISSUE,first:1){issueCount} d:search(query:$q3,type:ISSUE,first:1){issueCount} ` +
-	`e:search(query:$q4,type:ISSUE,first:1){issueCount} f:search(query:$q5,type:ISSUE,first:1){issueCount}}`
+	`e:search(query:$q4,type:ISSUE,first:1){issueCount} f:search(query:$q5,type:ISSUE,first:1){issueCount} ` +
+	`g:search(query:$q6,type:ISSUE,first:1){issueCount}}`
 
 // Stats counts the org's open PRs by state.
 func (b Backend) Stats(org string) (core.Stats, error) {
 	base := b.ownerQualifier(org) + " is:pr is:open archived:false"
 	out, err := Run("api", "graphql", "-f", "query="+statsQuery,
 		"-f", "q0="+base, "-f", "q1="+base+" status:success", "-f", "q2="+base+" status:failure",
-		"-f", "q3="+base+" status:pending", "-f", "q4="+base+" is:queued", "-f", "q5="+base+" author:app/renovate")
+		"-f", "q3="+base+" status:pending", "-f", "q4="+base+" is:queued", "-f", "q5="+base+" author:app/renovate",
+		"-f", "q6="+base+" author:app/dependabot")
 	if err != nil {
 		return core.Stats{}, err
 	}
@@ -129,7 +131,7 @@ func (b Backend) Stats(org string) (core.Stats, error) {
 		return core.Stats{}, err
 	}
 	n := func(k string) int { return resp.Data[k].IssueCount }
-	return core.Stats{Open: n("a"), Green: n("b"), Failing: n("c"), Pending: n("d"), Queued: n("e"), Renovate: n("f")}, nil
+	return core.Stats{Open: n("a"), Green: n("b"), Failing: n("c"), Pending: n("d"), Queued: n("e"), Renovate: n("f"), Dependabot: n("g")}, nil
 }
 
 // Detail fetches what the side panel shows; text from other people is cleaned of control codes.
@@ -213,46 +215,84 @@ func (Backend) OpenInBrowser(org string, pr core.PR) error {
 	return err
 }
 
-const queueQuery = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){` +
-	`pullRequests(states:OPEN,first:100){nodes{number isInMergeQueue isMergeQueueEnabled mergeStateStatus ` +
-	`mergeQueueEntry{position state} autoMergeRequest{enabledAt}}}}}`
+// Config files that show a repo uses Dependabot or Renovate.
+var (
+	dependabotFiles = []string{".github/dependabot.yml", ".github/dependabot.yaml"}
+	renovateFiles   = []string{"renovate.json", "renovate.json5", ".github/renovate.json", ".github/renovate.json5",
+		".renovaterc", ".renovaterc.json", ".renovaterc.json5"}
+)
 
 type queueState struct {
 	label    string // "IN QUEUE #1", "AUTO-MERGE" or ""
 	mergeNow bool   // see core.PR.MergeNow
 }
 
-// fetchQueueState returns the merge state per PR number. Any failure just yields an empty map instead
-// of breaking the PR list; no PR is then offered for a direct merge.
-func fetchQueueState(org, repo string) map[int]queueState {
-	result := map[int]queueState{}
-	out, err := Run("api", "graphql", "-f", "owner="+org, "-f", "name="+repo, "-f", "query="+queueQuery)
-	if err != nil {
-		return result
+// repoQuery asks for the queue state of the open PRs, the merge queue and the config files in one go.
+func repoQuery() string {
+	var b strings.Builder
+	b.WriteString(`query($owner:String!,$name:String!){repository(owner:$owner,name:$name){mergeQueue{id} ` +
+		`pullRequests(states:OPEN,first:100){nodes{number isInMergeQueue isMergeQueueEnabled mergeStateStatus ` +
+		`mergeQueueEntry{position state} autoMergeRequest{enabledAt}}}`)
+	for i, f := range dependabotFiles {
+		fmt.Fprintf(&b, ` d%d:object(expression:"HEAD:%s"){oid}`, i, f)
 	}
+	for i, f := range renovateFiles {
+		fmt.Fprintf(&b, ` r%d:object(expression:"HEAD:%s"){oid}`, i, f)
+	}
+	b.WriteString(`}}`)
+	return b.String()
+}
+
+// fetchRepoState returns the merge state per PR number and what the repo uses. Any failure just yields
+// nothing instead of breaking the PR list; no PR is then offered for a direct merge.
+func fetchRepoState(org, repo string) (map[int]queueState, core.Tools) {
+	out, err := Run("api", "graphql", "-f", "owner="+org, "-f", "name="+repo, "-f", "query="+repoQuery())
+	if err != nil {
+		return map[int]queueState{}, core.Tools{}
+	}
+	return parseRepoState([]byte(out))
+}
+
+// parseRepoState reads the answer to repoQuery.
+func parseRepoState(data []byte) (map[int]queueState, core.Tools) {
+	result := map[int]queueState{}
+	var tools core.Tools
 	var resp struct {
 		Data struct {
-			Repository struct {
-				PullRequests struct {
-					Nodes []struct {
-						Number              int    `json:"number"`
-						IsInMergeQueue      bool   `json:"isInMergeQueue"`
-						IsMergeQueueEnabled bool   `json:"isMergeQueueEnabled"`
-						MergeStateStatus    string `json:"mergeStateStatus"`
-						MergeQueueEntry     *struct {
-							Position int `json:"position"`
-						} `json:"mergeQueueEntry"`
-						AutoMergeRequest *struct{} `json:"autoMergeRequest"`
-					} `json:"nodes"`
-				} `json:"pullRequests"`
-			} `json:"repository"`
+			Repository map[string]json.RawMessage `json:"repository"`
 		} `json:"data"`
 	}
-	if json.Unmarshal([]byte(out), &resp) != nil {
-		return result
+	if json.Unmarshal(data, &resp) != nil {
+		return result, tools
 	}
-	for _, n := range resp.Data.Repository.PullRequests.Nodes {
+	fields := resp.Data.Repository
+	has := func(key string) bool { v, ok := fields[key]; return ok && string(v) != "null" }
+	tools.MergeQueue = has("mergeQueue")
+	for i := range dependabotFiles {
+		tools.Dependabot = tools.Dependabot || has(fmt.Sprintf("d%d", i))
+	}
+	for i := range renovateFiles {
+		tools.Renovate = tools.Renovate || has(fmt.Sprintf("r%d", i))
+	}
+	var pulls struct {
+		Nodes []struct {
+			Number              int    `json:"number"`
+			IsInMergeQueue      bool   `json:"isInMergeQueue"`
+			IsMergeQueueEnabled bool   `json:"isMergeQueueEnabled"`
+			MergeStateStatus    string `json:"mergeStateStatus"`
+			MergeQueueEntry     *struct {
+				Position int `json:"position"`
+			} `json:"mergeQueueEntry"`
+			AutoMergeRequest *struct{} `json:"autoMergeRequest"`
+		} `json:"nodes"`
+	}
+	if json.Unmarshal(fields["pullRequests"], &pulls) != nil {
+		return result, tools
+	}
+	for _, n := range pulls.Nodes {
 		var s queueState
+		// a merge queue on another branch than the default one also counts
+		tools.MergeQueue = tools.MergeQueue || n.IsMergeQueueEnabled
 		switch {
 		case n.IsInMergeQueue && n.MergeQueueEntry != nil:
 			s.label = fmt.Sprintf("IN QUEUE #%d", n.MergeQueueEntry.Position)
@@ -265,20 +305,20 @@ func fetchQueueState(org, repo string) map[int]queueState {
 		}
 		result[n.Number] = s
 	}
-	return result
+	return result, tools
 }
 
-func fetchPRsFor(org, repo string) ([]core.PR, error) {
+func fetchPRsFor(org, repo string) ([]core.PR, core.Tools, error) {
 	out, err := Run("pr", "list", "-R", org+"/"+repo, "--state", "open", "--limit", "100", "--json",
 		"number,title,author,url,headRefName,headRefOid,baseRefName,comments,createdAt,updatedAt,isDraft,mergeable,reviewDecision,statusCheckRollup")
 	if err != nil {
-		return nil, err
+		return nil, core.Tools{}, err
 	}
 	var prs []core.PR
 	if err := json.Unmarshal([]byte(out), &prs); err != nil {
-		return nil, err
+		return nil, core.Tools{}, err
 	}
-	queued := fetchQueueState(org, repo)
+	queued, tools := fetchRepoState(org, repo)
 	for i := range prs {
 		p := &prs[i]
 		p.Repo = repo
@@ -288,16 +328,23 @@ func fetchPRsFor(org, repo string) ([]core.PR, error) {
 		p.URL, p.HeadRefName = core.CleanLine(p.URL), core.CleanLine(p.HeadRefName)
 	}
 	sort.Slice(prs, func(i, j int) bool { return prs[i].UpdatedAt > prs[j].UpdatedAt })
-	return prs, nil
+	return prs, tools, nil
+}
+
+// RebaseDependabot asks Dependabot to rebase the PR; it reacts to the comment on its own time.
+func (Backend) RebaseDependabot(org string, pr core.PR) (string, error) {
+	_, err := Run("pr", "comment", strconv.Itoa(pr.Number), "-R", org+"/"+pr.Repo, "--body", "@dependabot rebase")
+	return "asked Dependabot to rebase", err
 }
 
 // OpenPRs fetches the open PRs of all repos concurrently.
-func (Backend) OpenPRs(org string, repos []string) (map[string][]core.PR, error) {
+func (Backend) OpenPRs(org string, repos []string) (map[string][]core.PR, core.Tools, error) {
 	var (
 		mu       sync.Mutex
 		wg       sync.WaitGroup
 		firstErr error
 		byRepo   = map[string][]core.PR{}
+		tools    core.Tools
 		sem      = make(chan struct{}, 8)
 	)
 	for _, repo := range repos {
@@ -306,7 +353,7 @@ func (Backend) OpenPRs(org string, repos []string) (map[string][]core.PR, error)
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			prs, err := fetchPRsFor(org, repo)
+			prs, t, err := fetchPRsFor(org, repo)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -316,10 +363,11 @@ func (Backend) OpenPRs(org string, repos []string) (map[string][]core.PR, error)
 				return
 			}
 			byRepo[repo] = prs
+			tools = tools.Merge(t)
 		}(repo)
 	}
 	wg.Wait()
-	return byRepo, firstErr
+	return byRepo, tools, firstErr
 }
 
 // enqueue adds the PR to the repo's merge queue (same as "Merge when ready" in the browser).

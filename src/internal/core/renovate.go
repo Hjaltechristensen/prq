@@ -115,7 +115,7 @@ func IsRenovate(login string) bool {
 	return strings.Contains(strings.ToLower(login), "renovate")
 }
 
-// SweepTargets picks the Renovate PRs that are safe to approve and queue in one go: green checks, not a
+// SweepTargets picks the Renovate and Dependabot PRs that are safe to approve and queue in one go: green checks, not a
 // draft, no merge conflict, nobody has asked for changes and they are not queued already. Filters on
 // the PR page do not matter here; the sweep always looks at every selected repo.
 func SweepTargets(byRepo map[string][]PR, repos []string) []PR {
@@ -123,7 +123,7 @@ func SweepTargets(byRepo map[string][]PR, repos []string) []PR {
 	for _, repo := range repos {
 		for _, p := range byRepo[repo] {
 			switch {
-			case !IsRenovate(p.Author.Login),
+			case !IsRenovate(p.Author.Login) && !IsDependabot(p.Author.Login),
 				p.IsDraft,
 				p.Mergeable == "CONFLICTING",
 				p.ReviewDecision == "CHANGES_REQUESTED",

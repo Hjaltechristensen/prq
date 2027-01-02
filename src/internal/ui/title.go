@@ -53,7 +53,7 @@ func (m model) windowTitle() string {
 // selected: "✗2 ●1" (failing, running), "✓" (all passing) or "". It is only shown on the pages that
 // refresh in the background, and only while the data is fresh, so the tab never shows an old state.
 func (m model) titleStatus() string {
-	onPRPage := m.screen == screenPRs || m.screen == screenQueue
+	onPRPage := m.screen == screenPRs || m.screen == screenQueue || m.screen == screenDependabot
 	if !onPRPage || m.loading != "" || m.prsFor == "" || time.Since(m.lastRefresh) > staleAfter {
 		return ""
 	}

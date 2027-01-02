@@ -18,7 +18,7 @@ func TestDemoHasData(t *testing.T) {
 	if err != nil || len(repos) == 0 {
 		t.Fatalf("repos = %v, err = %v", repos, err)
 	}
-	prs, _ := d.OpenPRs("acme", repos)
+	prs, _, _ := d.OpenPRs("acme", repos)
 	total := 0
 	for _, l := range prs {
 		total += len(l)
@@ -39,7 +39,7 @@ func TestDemoHasData(t *testing.T) {
 func TestDemoActionsChangeState(t *testing.T) {
 	d := NewInstant()
 	find := func(repo string, n int) core.PR {
-		prs, _ := d.OpenPRs("acme", []string{repo})
+		prs, _, _ := d.OpenPRs("acme", []string{repo})
 		for _, p := range prs[repo] {
 			if p.Number == n {
 				return p
@@ -77,12 +77,12 @@ func TestDemoRenovateTick(t *testing.T) {
 		t.Fatalf("no dashboard items: %+v", boards)
 	}
 	it := boards[0].Items[0]
-	before, _ := d.OpenPRs("acme", []string{"api-gateway"})
+	before, _, _ := d.OpenPRs("acme", []string{"api-gateway"})
 	lines := d.TickRenovate("acme", []core.RenovateItem{it})
 	if len(lines) != 1 || !strings.HasPrefix(lines[0], "✓") {
 		t.Fatalf("lines = %v", lines)
 	}
-	after, _ := d.OpenPRs("acme", []string{"api-gateway"})
+	after, _, _ := d.OpenPRs("acme", []string{"api-gateway"})
 	if len(after["api-gateway"]) != len(before["api-gateway"])+1 {
 		t.Error("ticking an unlimit box should make Renovate open a PR")
 	}
@@ -95,7 +95,7 @@ func TestDemoRenovateTick(t *testing.T) {
 func TestDemoDataSweepTargets(t *testing.T) {
 	d := NewInstant()
 	repos, _ := d.Repos("acme")
-	prs, _ := d.OpenPRs("acme", repos)
+	prs, _, _ := d.OpenPRs("acme", repos)
 
 	want := map[string]bool{
 		"api-gateway#101": true, "api-gateway#102": true, "billing-service#55": true,

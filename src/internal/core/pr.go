@@ -42,7 +42,7 @@ type PR struct {
 }
 
 // Stats is the org-wide overview on the start page.
-type Stats struct{ Open, Green, Failing, Pending, Queued, Renovate int }
+type Stats struct{ Open, Green, Failing, Pending, Queued, Renovate, Dependabot int }
 
 // PRDetail feeds the side panel.
 type PRDetail struct {
