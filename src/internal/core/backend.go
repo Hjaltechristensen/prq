@@ -12,7 +12,8 @@ type Backend interface {
 	CurrentUser() (string, error) // an error means "not logged in"
 	Orgs() ([]string, error)
 	Repos(org string) ([]string, error)
-	OpenPRs(org string, repos []string) (map[string][]PR, error)
+	// OpenPRs also reports what the repos use (config files, merge queue); see Tools.WithPRs.
+	OpenPRs(org string, repos []string) (map[string][]PR, Tools, error)
 	Stats(org string) (Stats, error)
 	Detail(org string, pr PR) PRDetail
 
@@ -24,6 +25,7 @@ type Backend interface {
 	MarkReady(org string, pr PR) (string, error)
 	RerunFailed(org string, pr PR) (string, error)
 	OpenInBrowser(org string, pr PR) error
+	RebaseDependabot(org string, pr PR) (string, error)
 
 	RenovateDashboards(org string, repos []string) []RenovateRepo
 	TickRenovate(org string, items []RenovateItem) []string // one result line per item

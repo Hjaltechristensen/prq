@@ -12,7 +12,7 @@ func sweepModel(t *testing.T, readOnly bool) (model, *demo.Backend) {
 	t.Helper()
 	d := demo.NewInstant()
 	repos, _ := d.Repos("acme")
-	prs, _ := d.OpenPRs("acme", repos)
+	prs, _, _ := d.OpenPRs("acme", repos)
 	m := newModel(Config{Backend: d, Org: "acme", ReadOnly: readOnly})
 	m.loading, m.screen, m.chosen, m.prData = "", screenPRs, repos, prs
 	return m, d
@@ -21,14 +21,14 @@ func sweepModel(t *testing.T, readOnly bool) (model, *demo.Backend) {
 // The sweep goes through the confirmation dialog (default No) and is refused in read-only mode.
 func TestSweepAsksFirstAndRespectsReadOnly(t *testing.T) {
 	m, _ := sweepModel(t, false)
-	got, _ := m.renovateSweep()
+	got, _ := m.sweep()
 	gm := got.(model)
 	if gm.screen != screenConfirm || gm.confirmYes || len(gm.act.lines) != 6 || !gm.act.mutates {
 		t.Fatalf("sweep dialog: screen=%v yes=%v lines=%d", gm.screen, gm.confirmYes, len(gm.act.lines))
 	}
 
 	ro, _ := sweepModel(t, true)
-	if got, _ := ro.renovateSweep(); got.(model).screen == screenConfirm {
+	if got, _ := ro.sweep(); got.(model).screen == screenConfirm {
 		t.Error("sweep reached the confirm dialog in read-only mode")
 	}
 }
@@ -36,7 +36,7 @@ func TestSweepAsksFirstAndRespectsReadOnly(t *testing.T) {
 // Running the confirmed action approves (when needed) and queues, in the demo backend.
 func TestSweepRunsApproveThenQueue(t *testing.T) {
 	m, d := sweepModel(t, false)
-	got, _ := m.renovateSweep()
+	got, _ := m.sweep()
 	msg := got.(model).act.run()()
 	res, ok := msg.(resultsMsg)
 	if !ok || len(res.lines) != 6 {
@@ -48,7 +48,7 @@ func TestSweepRunsApproveThenQueue(t *testing.T) {
 		}
 	}
 	repos, _ := d.Repos("acme")
-	after, _ := d.OpenPRs("acme", repos)
+	after, _, _ := d.OpenPRs("acme", repos)
 	if left := core.SweepTargets(after, repos); len(left) != 0 {
 		t.Errorf("still sweepable after the sweep: %v", left)
 	}

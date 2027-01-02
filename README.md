@@ -81,11 +81,12 @@ Move between pages with **Tab** / **Shift+Tab**, inside a page with **↑/↓**.
 
 | Page          | What it does |
 |---------------|--------------|
-| Start         | Login/logout through `gh`, org picker, overview cards (open, passing, failing, pending, queued, Renovate). |
+| Start         | Login/logout through `gh`, org picker, overview cards (open, passing, failing, pending, queued, Renovate and Dependabot PRs). |
 | Repositories  | Select the repos to work on. |
-| Pull requests | Open PRs of the selected repos with check status, age and comments. Queue (or merge a ready PR in a repo without a merge queue), approve, mark ready, re-run failed checks. `/` filters, `f` shows passing only, `t` sorts, `d` opens a detail panel. `S` sweeps: it approves and queues every Renovate PR in the selected repos that has green checks, is not a draft, has no conflict, no requested changes and is not queued yet (the confirmation lists them all first). Refreshes itself every 30 seconds. |
+| Pull requests | Open PRs of the selected repos with check status, age and comments. Queue (or merge a ready PR in a repo without a merge queue), approve, mark ready, re-run failed checks. `/` filters, `f` shows passing only, `t` sorts, `d` opens a detail panel. `S` sweeps: it approves and queues every Renovate and Dependabot PR in the selected repos that has green checks, is not a draft, has no conflict, no requested changes and is not queued yet (the confirmation lists them all first). Refreshes itself every 30 seconds. |
 | Renovate      | Reads each repo's *Dependency Dashboard* issue and lists updates Renovate is holding back (rate-limited, pending approval, scheduled, blocked), plus a *rebase* box for each open Renovate PR. Enter ticks the selected boxes: Renovate then creates the PRs or rebases them on its next run. |
-| Queue         | PRs that are in a merge queue or have auto-merge enabled. |
+| Queue         | PRs that are in a merge queue or have auto-merge enabled. Only shown when a selected repo has a merge queue or such a PR. |
+| Dependabot    | Open Dependabot PRs of the selected repos. Enter asks Dependabot to rebase the selected ones, `S` sweeps. Only shown when a selected repo uses Dependabot (config file or open PR); the Renovate tab follows the same rule. |
 
 Every change (queue, merge, approve, ready, re-run, Renovate) asks for confirmation first, defaulting to *No*.
 `T` cycles colour themes; `o` opens a PR in the browser, or copies its URL when there is none (`y` copies directly).
